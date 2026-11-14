@@ -531,3 +531,51 @@ async fn an_administrator_manages_other_accounts() {
     assert_eq!(sign_in("another long one").await.status, StatusCode::UNAUTHORIZED);
 }
 
+#[tokio::test]
+async fn conditional_get_paged_sync_and_move() {
+    let s = server();
+    for n in 1..=5 {
+        let card = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u{n}\r\nFN:Person {n}\r\nEND:VCARD\r\n");
+        assert_eq!(s.dav("PUT", &format!("{BOOK}{n}.vcf"), &[], &card).await.status, StatusCode::CREATED);
+    }
+    // A client that already has this version is told so.
+    let got = s.dav("GET", &format!("{BOOK}1.vcf"), &[], "").await;
+    let again = s.dav("GET", &format!("{BOOK}1.vcf"), &[("If-None-Match", &got.etag())], "").await;
+    assert_eq!((again.status, again.body.as_str()), (StatusCode::NOT_MODIFIED, ""));
+    assert_eq!(s.dav("GET", &format!("{BOOK}1.vcf"), &[("If-None-Match", "\"other\"")], "").await.status, StatusCode::OK);
+
+    // Sync two at a time until nothing is left; every contact arrives once.
+    let ask = |token: String| {
+        format!(r#"<sync-collection xmlns="DAV:"><sync-token>{token}</sync-token><sync-level>1</sync-level><limit><nresults>2</nresults></limit><prop><getetag/></prop></sync-collection>"#)
+    };
+    let token_in = |body: &str| body.split("<D:sync-token>").nth(1).unwrap().split('<').next().unwrap().to_string();
+    let (mut token, mut seen, mut rounds) = (String::new(), Vec::new(), 0);
+    loop {
+        let r = s.dav("REPORT", BOOK, &[], &ask(token.clone())).await;
+        assert_eq!(r.status.as_u16(), 207, "{}", r.body);
+        seen.extend((1..=5).filter(|n| r.body.contains(&format!("{n}.vcf"))));
+        token = token_in(&r.body);
+        rounds += 1;
+        if !r.body.contains("507 Insufficient Storage") {
+            break;
+        }
+        assert!(r.body.contains("number-of-matches-within-limits") && rounds < 10);
+    }
+    assert_eq!((seen, rounds), (vec![1, 2, 3, 4, 5], 3));
+
+    // MOVE renames; the old address is reported as gone, the new one as changed.
+    let dest = format!("http://localhost{BOOK}moved.vcf");
+    assert_eq!(s.dav("MOVE", &format!("{BOOK}1.vcf"), &[("Destination", &dest)], "").await.status, StatusCode::CREATED);
+    assert_eq!(s.dav("GET", &format!("{BOOK}1.vcf"), &[], "").await.status, StatusCode::NOT_FOUND);
+    assert!(s.dav("GET", &format!("{BOOK}moved.vcf"), &[], "").await.body.contains("Person 1"));
+    let delta = s.dav("REPORT", BOOK, &[], &ask(token).replace("<limit><nresults>2</nresults></limit>", "")).await.body;
+    assert!(delta.contains("moved.vcf") && delta.contains("1.vcf</D:href><D:status>HTTP/1.1 404"), "{delta}");
+    // Onto an existing name only when overwriting is allowed; never onto
+    // another account; and a copy beside its original is refused.
+    let onto = format!("{BOOK}2.vcf");
+    assert_eq!(s.dav("MOVE", &format!("{BOOK}3.vcf"), &[("Destination", &onto), ("Overwrite", "F")], "").await.status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(s.dav("MOVE", &format!("{BOOK}3.vcf"), &[("Destination", "/dav/addressbooks/bob/contacts/x.vcf")], "").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(s.dav("COPY", &format!("{BOOK}3.vcf"), &[("Destination", &format!("{BOOK}copy.vcf"))], "").await.status, StatusCode::CONFLICT);
+    assert!(s.dav("GET", &format!("{BOOK}3.vcf"), &[], "").await.body.contains("Person 3"));
+}
+

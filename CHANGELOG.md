@@ -26,6 +26,11 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- Sync protocol: `GET` answers "not modified" to a client that already has
+  the version, `sync-collection` honours a client's `limit` and continues
+  from where it stopped, a cut-short query says so, and `COPY` / `MOVE`
+  of a contact work (the `DAV` header claimed them before they existed).
+
 - **Settings → Accounts** (administrators): list the accounts, add one,
   set a new password for someone, turn off their two-step sign-in, or
   delete an account (a backup is written first). Every change asks for

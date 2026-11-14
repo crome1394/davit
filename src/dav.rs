@@ -22,7 +22,7 @@ use crate::guard::Client;
 use crate::xml::{self, CARD, CS, DAV, Element, esc};
 use crate::{State, auth, db, vcard};
 
-const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCOL";
+const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, COPY, MOVE, PROPFIND, PROPPATCH, REPORT, MKCOL";
 const MULTI_STATUS: u16 = 207;
 
 pub async fn well_known() -> Response {
@@ -82,7 +82,26 @@ fn card_href(user: &str, slug: &str, name: &str) -> String {
 }
 
 fn sync_token(state: &State, book: &db::Book) -> String {
-    format!("urn:x-davit:sync:{}:{}-{}", state.sync_epoch, book.id, book.rev)
+    sync_token_at(state, book, book.rev)
+}
+
+fn sync_token_at(state: &State, book: &db::Book, rev: i64) -> String {
+    format!("urn:x-davit:sync:{}:{}-{rev}", state.sync_epoch, book.id)
+}
+
+/// Says that an answer was cut short at the client's own limit and that
+/// there is more to ask for (RFC 6578 §3.6, RFC 6352 §8.6.2).
+fn truncated(href: &str) -> String {
+    format!(
+        "<D:response><D:href>{}</D:href><D:status>HTTP/1.1 507 Insufficient Storage</D:status>\
+         <D:error><D:number-of-matches-within-limits/></D:error></D:response>",
+        esc(href)
+    )
+}
+
+/// `<limit><nresults>` under `parent`, in namespace `ns`.
+fn nresults(parent: &Element, ns: &str) -> Option<usize> {
+    parent.child(ns, "limit")?.child(ns, "nresults")?.text.trim().parse().ok()
 }
 
 /// The revision a client's token names, if it is a token for this book.
@@ -419,7 +438,8 @@ fn dispatch(
     let result = match method.as_str() {
         "PROPFIND" => propfind(state, &conn, user, &target, headers, text),
         "REPORT" => report(state, &conn, user, &target, text),
-        "GET" | "HEAD" => get(&conn, user, &target),
+        "GET" | "HEAD" => get(&conn, user, &target, headers),
+        "COPY" | "MOVE" => copy_or_move(&conn, user, client, &target, headers, method.as_str() == "MOVE"),
         "PUT" => put(&conn, user, client, &target, headers, text),
         "DELETE" => delete(&conn, user, client, &target, headers),
         "MKCOL" => mkcol(&conn, user, &target, text),
@@ -563,35 +583,39 @@ fn report(state: &State, conn: &Conn, user: &db::User, target: &Target, body: &s
                 None => return Ok(precondition(StatusCode::FORBIDDEN, "<D:valid-sync-token/>")),
             }
         };
-        let (changed, deleted) = db::changes_since(conn, book.id, since.unwrap_or(0))?;
-        let with_data = matches!(&wanted, Wanted::Props(p) if p.iter().any(|(n, m)| n == CARD && m == "address-data"));
-        for m in &changed {
-            let href = card_href(name, slug, &m.href);
-            if with_data {
-                if let Some(c) = db::card_by_href(conn, book.id, &m.href)? {
-                    out.push_str(&one(&c));
-                }
-            } else {
-                out.push_str(&response(state, user, &href, &Res::Card(m, None), &wanted));
-            }
-        }
         // A first sync has nothing to forget, so deletions are left out.
-        if since.is_some() {
-            for href in &deleted {
-                out.push_str(&gone(&card_href(name, slug, href)));
+        let (changes, cut) = db::changes_page(conn, book.id, since.unwrap_or(0), since.is_some(), nresults(&root, DAV))?;
+        let with_data = matches!(&wanted, Wanted::Props(p) if p.iter().any(|(n, m)| n == CARD && m == "address-data"));
+        for change in &changes {
+            match change {
+                db::Change::Changed(m) if with_data => {
+                    if let Some(c) = db::card_by_href(conn, book.id, &m.href)? {
+                        out.push_str(&one(&c));
+                    }
+                }
+                db::Change::Changed(m) => {
+                    out.push_str(&response(state, user, &card_href(name, slug, &m.href), &Res::Card(m, None), &wanted));
+                }
+                db::Change::Deleted(href) => out.push_str(&gone(&card_href(name, slug, href))),
             }
         }
-        out.push_str(&format!("<D:sync-token>{}</D:sync-token>", esc(&sync_token(state, &book))));
+        // Cut short at the client's limit: the token names how far this
+        // answer reaches, so the next request carries on from there.
+        let token = match cut {
+            Some(rev) => {
+                out.push_str(&truncated(&book_href(name, slug)));
+                sync_token_at(state, &book, rev)
+            }
+            None => sync_token(state, &book),
+        };
+        out.push_str(&format!("<D:sync-token>{}</D:sync-token>", esc(&token)));
     } else if root.is(CARD, "addressbook-query") {
         let filter = root.child(CARD, "filter");
-        let limit = root
-            .child(CARD, "limit")
-            .and_then(|l| l.child(CARD, "nresults"))
-            .and_then(|n| n.text.trim().parse::<usize>().ok())
-            .unwrap_or(usize::MAX);
+        let limit = nresults(&root, CARD).unwrap_or(usize::MAX);
         let mut n = 0;
         for card in db::cards(conn, book.id)? {
             if n >= limit {
+                out.push_str(&truncated(&book_href(name, slug)));
                 break;
             }
             let matches = match (filter, vcard::parse_one(&card.vcard)) {
@@ -691,12 +715,18 @@ fn names_etag(header: &str, etag: &str, strong: bool) -> bool {
     })
 }
 
-fn get(conn: &Conn, user: &db::User, target: &Target) -> Outcome {
+fn get(conn: &Conn, user: &db::User, target: &Target, headers: &HeaderMap) -> Outcome {
     let Target::Card(_, slug, file) = target else {
         return Ok(plain(StatusCode::OK, "This is Davit's CardDAV endpoint. Point a sync client such as DAVx5 at it."));
     };
     let Some(book) = db::book_by_slug(conn, user.id, slug)? else { return not_found() };
     let Some(card) = db::card_by_href(conn, book.id, file)? else { return not_found() };
+    // The client already holds this version: say so instead of sending it.
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|c| names_etag(c, &card.etag, false)) {
+        let mut res = StatusCode::NOT_MODIFIED.into_response();
+        res.headers_mut().insert(header::ETAG, etag_header(&card.etag));
+        return Ok(res);
+    }
     let mut res = (StatusCode::OK, card.vcard).into_response();
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/vcard; charset=utf-8"));
@@ -783,6 +813,54 @@ fn delete(conn: &Conn, user: &db::User, client: &Client, target: &Target, header
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         _ => Ok(plain(StatusCode::FORBIDDEN, "That cannot be deleted")),
+    }
+}
+
+/// `COPY` and `MOVE` of one contact, to another name or another of the
+/// account's address books (RFC 4918 §9.8, §9.9).
+fn copy_or_move(conn: &Conn, user: &db::User, client: &Client, from: &Target, headers: &HeaderMap, moving: bool) -> Outcome {
+    let Target::Card(_, slug, file) = from else {
+        return Ok(plain(StatusCode::FORBIDDEN, "Only contacts can be copied or moved"));
+    };
+    let Some(book) = db::book_by_slug(conn, user.id, slug)? else { return not_found() };
+    let Some(card) = db::card_by_href(conn, book.id, file)? else { return not_found() };
+    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim);
+    let Some(dest) = text("destination") else {
+        return Ok(plain(StatusCode::BAD_REQUEST, "A Destination header is needed"));
+    };
+    // A full URL or a path; only the path matters, and it must be the
+    // account's own.
+    let path = dest.find("://").and_then(|i| dest[i + 3..].find('/').map(|j| &dest[i + 3 + j..])).unwrap_or(dest);
+    let Target::Card(owner, to_slug, to_file) = target(path) else {
+        return Ok(plain(StatusCode::FORBIDDEN, "The destination must be a contact in one of your address books"));
+    };
+    if owner != user.username {
+        return Ok(plain(StatusCode::FORBIDDEN, "That belongs to another account"));
+    }
+    let Some(to_book) = db::book_by_slug(conn, user.id, &to_slug)? else {
+        return Ok(plain(StatusCode::CONFLICT, "No such address book"));
+    };
+    if to_book.id == book.id && to_file == *file {
+        return Ok(plain(StatusCode::FORBIDDEN, "Source and destination are the same"));
+    }
+    let existed = db::card_by_href(conn, to_book.id, &to_file)?.is_some();
+    if existed && text("overwrite").is_some_and(|o| o.eq_ignore_ascii_case("F")) {
+        return Ok(plain(StatusCode::PRECONDITION_FAILED, "A contact with that name exists"));
+    }
+    let result = if moving {
+        db::move_card(conn, book.id, file, to_book.id, &to_file, &source(client))
+    } else {
+        db::put_card(conn, to_book.id, &to_file, &card.vcard, &source(client))
+    };
+    match result {
+        Ok(_) => Ok(if existed { StatusCode::NO_CONTENT } else { StatusCode::CREATED }.into_response()),
+        Err(db::PutError::Invalid(_)) => Ok(plain(StatusCode::FORBIDDEN, "That name cannot be used")),
+        // A copy beside its original would be two contacts with one UID.
+        Err(db::PutError::UidConflict(other)) => Ok(precondition(
+            StatusCode::CONFLICT,
+            &format!("<C:no-uid-conflict><D:href>{}</D:href></C:no-uid-conflict>", esc(&card_href(&user.username, &to_slug, &other))),
+        )),
+        Err(db::PutError::Other(e)) => Err(e),
     }
 }
 

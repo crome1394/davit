@@ -849,6 +849,55 @@ pub fn changes_since(conn: &Connection, book_id: i64, since: i64) -> Result<(Vec
     Ok((changed, deleted))
 }
 
+/// One entry of a sync answer, in the order the changes happened.
+#[derive(Debug)]
+pub enum Change {
+    Changed(CardMeta),
+    Deleted(String),
+}
+
+/// Changes after revision `since`, oldest first, at most `limit` of them.
+/// The second value is the revision the answer reaches when it was cut
+/// short (the client asks again from there), or `None` when it is complete.
+pub fn changes_page(conn: &Connection, book_id: i64, since: i64, deletions: bool, limit: Option<usize>) -> Result<(Vec<Change>, Option<i64>)> {
+    let mut st = conn.prepare(
+        "SELECT href, etag, LENGTH(CAST(vcard AS BLOB)), modified, rev FROM cards WHERE book_id = ?1 AND rev > ?2 ORDER BY rev",
+    )?;
+    let mut all: Vec<(i64, Change)> = st
+        .query_map(params![book_id, since], |r| Ok((r.get(4)?, Change::Changed(meta_row(r)?))))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if deletions {
+        let mut st = conn.prepare("SELECT href, rev FROM tombstones WHERE book_id = ?1 AND rev > ?2 ORDER BY rev")?;
+        let gone = st.query_map(params![book_id, since], |r| Ok((r.get(1)?, Change::Deleted(r.get(0)?))))?;
+        all.extend(gone.collect::<rusqlite::Result<Vec<_>>>()?);
+        all.sort_by_key(|(rev, _)| *rev);
+    }
+    let reached = match limit {
+        Some(n) if all.len() > n => {
+            all.truncate(n);
+            Some(all.last().map_or(since, |(rev, _)| *rev))
+        }
+        _ => None,
+    };
+    Ok((all.into_iter().map(|(_, change)| change).collect(), reached))
+}
+
+/// Moves a card to another name or address book in one step. Nothing is
+/// lost, so nothing is left in the trash; the old address gets a tombstone
+/// so sync clients forget it.
+pub fn move_card(conn: &Connection, from_book: i64, from_href: &str, to_book: i64, to_href: &str, source: &str) -> Result<Put, PutError> {
+    atomic(conn, || {
+        let card = card_by_href(conn, from_book, from_href)?.ok_or_else(|| PutError::Invalid("no such contact".into()))?;
+        // The old one goes first: its UID must be free for the new place.
+        let trashed = delete_card(conn, from_book, from_href, source)?;
+        let put = put_card(conn, to_book, to_href, &card.vcard, source)?;
+        if let Some(id) = trashed {
+            conn.execute("DELETE FROM trash WHERE id = ?1", [id])?;
+        }
+        Ok(put)
+    })
+}
+
 /// One row of the contact list.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1395,6 +1444,45 @@ mod tests {
         assert_eq!(accounts(&conn).unwrap().len(), 1);
         let left: i64 = conn.query_row("SELECT (SELECT COUNT(*) FROM cards) + (SELECT COUNT(*) FROM trash) + (SELECT COUNT(*) FROM tombstones)", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 1, "only the other account's contact remains");
+    }
+
+    #[test]
+    fn changes_come_in_order_and_in_pages() {
+        let (conn, book) = setup();
+        for n in 1..=4 {
+            put_card(&conn, book, &format!("{n}.vcf"), &card(&format!("u{n}"), "N"), "test").unwrap();
+        }
+        delete_card(&conn, book, "2.vcf", "test").unwrap();
+        let names = |list: &[Change]| {
+            list.iter().map(|c| match c { Change::Changed(m) => m.href.clone(), Change::Deleted(h) => format!("-{h}") }).collect::<Vec<_>>()
+        };
+        let (all, cut) = changes_page(&conn, book, 0, true, None).unwrap();
+        assert_eq!((names(&all), cut), (vec!["1.vcf".to_string(), "3.vcf".into(), "4.vcf".into(), "-2.vcf".into()], None));
+        // Two at a time: each page continues where the last one stopped.
+        let (first, cut) = changes_page(&conn, book, 0, true, Some(2)).unwrap();
+        assert_eq!(names(&first), vec!["1.vcf", "3.vcf"]);
+        let (second, cut2) = changes_page(&conn, book, cut.unwrap(), true, Some(2)).unwrap();
+        assert_eq!((names(&second), cut2), (vec!["4.vcf".to_string(), "-2.vcf".into()], None));
+        // A first sync is not told about deletions.
+        assert_eq!(changes_page(&conn, book, 0, false, None).unwrap().0.len(), 3);
+    }
+
+    #[test]
+    fn moving_a_card_keeps_it_whole_and_leaves_no_trash() {
+        let (conn, book) = setup();
+        put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        put_card(&conn, book, "b.vcf", &card("u2", "Bob"), "test").unwrap();
+        move_card(&conn, book, "a.vcf", book, "renamed.vcf", "test").unwrap();
+        assert!(card_by_href(&conn, book, "a.vcf").unwrap().is_none());
+        assert_eq!(card_by_href(&conn, book, "renamed.vcf").unwrap().unwrap().vcard, card("u1", "Ada"));
+        assert!(trash(&conn, book).unwrap().is_empty());
+        // A move that cannot finish changes nothing: here the new name is
+        // not a valid one, after the old card was already taken out.
+        assert!(move_card(&conn, book, "b.vcf", book, "bad/name.vcf", "test").is_err());
+        assert!(move_card(&conn, book, "missing.vcf", book, "x.vcf", "test").is_err());
+        assert_eq!(card_by_href(&conn, book, "b.vcf").unwrap().unwrap().vcard, card("u2", "Bob"));
+        assert_eq!(card_count(&conn, book).unwrap(), 2);
+        assert!(trash(&conn, book).unwrap().is_empty());
     }
 
     #[test]
