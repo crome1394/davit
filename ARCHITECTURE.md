@@ -104,11 +104,15 @@ truth.
 
 ## Sync
 
-`DAV:sync-token` is `urn:x-davit:sync:<book id>-<rev>`. A `sync-collection`
-report with token *N* returns cards with `rev > N` and tombstones with
-`rev > N`; an empty token returns everything. A token for another book or a
-future revision gets the `valid-sync-token` error, which makes clients
-start over. `getctag` is the same revision for clients that poll.
+`DAV:sync-token` is `urn:x-davit:sync:<epoch>:<book id>-<rev>`. A
+`sync-collection` report with revision *N* returns cards with `rev > N` and
+tombstones with `rev > N`; an empty token returns everything. A token for
+another book, a future revision or another epoch gets the
+`valid-sync-token` error, which makes clients start over. The epoch is a
+random marker stored in `meta`; `davit restore` gives the restored database
+a new one, because its revision numbers no longer mean what clients
+remember. `getctag` carries the same epoch and revision for clients that
+poll.
 
 Conflicts are handled with ETags exactly as the RFC describes: `If-Match`
 on update and delete, `If-None-Match: *` on create. The web UI's save sends

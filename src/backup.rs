@@ -336,6 +336,7 @@ pub fn restore_database(data: &Path, backup: &Path, passphrase: Option<&str>) ->
             bail!("the database inside the backup is damaged: {ok}");
         }
         db::migrate(&check)?;
+        db::new_sync_epoch(&check)?;
     }
     let live = data.join("davit.db");
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");

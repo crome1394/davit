@@ -27,6 +27,9 @@ pub struct App {
     pub cfg: config::Config,
     /// The one database connection. Never held across an `.await`.
     pub db: Mutex<Connection>,
+    /// Marks this database's sync history; part of every sync token (see
+    /// `db::sync_epoch`).
+    pub sync_epoch: String,
     pub limiter: auth::Limiter,
     /// Two-step secrets being set up: user id → (secret, started).
     pub pending_totp: Mutex<HashMap<i64, (String, i64)>>,
@@ -38,8 +41,10 @@ pub type State = Arc<App>;
 
 impl App {
     pub fn new(cfg: config::Config, conn: Connection) -> State {
+        let sync_epoch = db::sync_epoch(&conn).expect("reading the database");
         Arc::new(Self {
             cfg,
+            sync_epoch,
             db: Mutex::new(conn),
             limiter: auth::Limiter::default(),
             pending_totp: Mutex::new(HashMap::new()),

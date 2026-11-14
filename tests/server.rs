@@ -197,9 +197,13 @@ async fn incremental_sync() {
     assert!(!r.body.contains("b.vcf"));
     assert_ne!(token_of(&r.body), t1);
 
-    let r = s.dav("REPORT", BOOK, &[], &sync("urn:x-davit:sync:999-1")).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN);
-    assert!(r.body.contains("valid-sync-token"));
+    // A token from another book, or from before a full restore (another
+    // epoch), makes the client start over.
+    for stale in ["urn:x-davit:sync:999-1".to_string(), t1.replace(&s.state.sync_epoch, "0123456789ab")] {
+        let r = s.dav("REPORT", BOOK, &[], &sync(&stale)).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{stale}");
+        assert!(r.body.contains("valid-sync-token"));
+    }
 
     let multiget = format!(
         r#"<C:addressbook-multiget xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><getetag/><C:address-data/></prop><href>{BOOK}b.vcf</href><href>{BOOK}gone.vcf</href></C:addressbook-multiget>"#

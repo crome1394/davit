@@ -1060,6 +1060,24 @@ pub fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// A random marker for this database's line of history. Sync tokens carry
+/// it, so tokens handed out before a full restore are recognised as stale
+/// (the restore gives the database a new marker) and clients compare
+/// everything again instead of trusting revision numbers that now mean
+/// something else.
+pub fn sync_epoch(conn: &Connection) -> Result<String> {
+    if let Some(e) = meta(conn, "sync_epoch")? {
+        return Ok(e);
+    }
+    new_sync_epoch(conn)
+}
+
+pub fn new_sync_epoch(conn: &Connection) -> Result<String> {
+    let epoch = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+    set_meta(conn, "sync_epoch", &epoch)?;
+    Ok(epoch)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -76,13 +76,17 @@ fn card_href(user: &str, slug: &str, name: &str) -> String {
     format!("{}{}", book_href(user, slug), xml::encode_segment(name))
 }
 
-fn sync_token(book: &db::Book) -> String {
-    format!("urn:x-davit:sync:{}-{}", book.id, book.rev)
+fn sync_token(state: &State, book: &db::Book) -> String {
+    format!("urn:x-davit:sync:{}:{}-{}", state.sync_epoch, book.id, book.rev)
 }
 
 /// The revision a client's token names, if it is a token for this book.
-fn parse_token(book: &db::Book, token: &str) -> Option<i64> {
-    let (id, rev) = token.trim().strip_prefix("urn:x-davit:sync:")?.split_once('-')?;
+fn parse_token(state: &State, book: &db::Book, token: &str) -> Option<i64> {
+    let (epoch, rest) = token.trim().strip_prefix("urn:x-davit:sync:")?.split_once(':')?;
+    if epoch != state.sync_epoch {
+        return None;
+    }
+    let (id, rev) = rest.split_once('-')?;
     let rev: i64 = rev.parse().ok()?;
     (id.parse::<i64>().ok()? == book.id && (0..=book.rev).contains(&rev)).then_some(rev)
 }
@@ -158,8 +162,8 @@ fn prop(state: &State, user: &db::User, res: &Res, ns: &str, name: &str) -> Opti
                 .into()
         }
         (CARD, "max-resource-size", Res::Book(_)) => state.cfg.max_upload.to_string(),
-        (CS, "getctag", Res::Book(b)) => format!("davit-{}", b.rev),
-        (DAV, "sync-token", Res::Book(b)) => sync_token(b),
+        (CS, "getctag", Res::Book(b)) => format!("davit-{}-{}", state.sync_epoch, b.rev),
+        (DAV, "sync-token", Res::Book(b)) => sync_token(state, b),
         (DAV, "supported-report-set", Res::Book(_)) => REPORTS.into(),
         (DAV, "getetag", Res::Card(m, _)) => format!("\"{}\"", m.etag),
         (DAV, "getcontenttype", Res::Card(..)) => "text/vcard; charset=utf-8".into(),
@@ -519,7 +523,7 @@ fn report(state: &State, conn: &Conn, user: &db::User, target: &Target, body: &s
         let since = if token.is_empty() {
             None
         } else {
-            match parse_token(&book, token) {
+            match parse_token(state, &book, token) {
                 Some(rev) => Some(rev),
                 None => return Ok(precondition(StatusCode::FORBIDDEN, "<D:valid-sync-token/>")),
             }
@@ -542,7 +546,7 @@ fn report(state: &State, conn: &Conn, user: &db::User, target: &Target, body: &s
                 out.push_str(&gone(&card_href(name, slug, href)));
             }
         }
-        out.push_str(&format!("<D:sync-token>{}</D:sync-token>", esc(&sync_token(&book))));
+        out.push_str(&format!("<D:sync-token>{}</D:sync-token>", esc(&sync_token(state, &book))));
     } else if root.is(CARD, "addressbook-query") {
         let filter = root.child(CARD, "filter");
         let limit = root
