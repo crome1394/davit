@@ -35,6 +35,11 @@ All notable changes to Davit. The format follows
 
 ### Changed
 
+- Backups no longer pause the server while they are zipped and encrypted;
+  the database is only held for the moment it takes to copy it.
+- The backup taken before each upgrade is tagged `upgrade` and only the
+  newest three are kept, so upgrades no longer fill the disk.
+
 - An import, a restore from a backup and a restore from the trash each run
   as one transaction: much faster for large files (one write to disk, not
   one per contact) and never left half done.

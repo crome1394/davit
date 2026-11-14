@@ -70,20 +70,39 @@ fn private_file(path: &Path) -> io::Result<File> {
     fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
 }
 
-/// Writes a backup into `dir` and returns its file name. `tag` goes into
-/// the name (`auto`, `manual`, `pre-restore`).
-pub fn create(conn: &Connection, dir: &Path, passphrase: Option<&str>, tag: &str) -> Result<String> {
-    fs::create_dir_all(dir)?;
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let base = format!("davit-{stamp}-{tag}");
-    let snapshot = dir.join(format!(".{base}.db.tmp"));
-    let zip_tmp = dir.join(format!(".{base}.zip.tmp"));
-    let _ = fs::remove_file(&snapshot);
-    let _ = fs::remove_file(&zip_tmp);
-    let result = (|| -> Result<String> {
-        // A consistent copy even while the server keeps running.
-        conn.execute("VACUUM INTO ?1", [snapshot.to_string_lossy().as_ref()]).context("copying the database")?;
-        let mut zip = zip::ZipWriter::new(private_file(&zip_tmp)?);
+/// The files one backup run works with.
+struct Run {
+    base: String,
+    snapshot: PathBuf,
+    zip_tmp: PathBuf,
+}
+
+impl Run {
+    fn begin(dir: &Path, tag: &str) -> Result<Self> {
+        fs::create_dir_all(dir)?;
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        let base = format!("davit-{stamp}-{tag}");
+        let run = Self { snapshot: dir.join(format!(".{base}.db.tmp")), zip_tmp: dir.join(format!(".{base}.zip.tmp")), base };
+        run.clean();
+        Ok(run)
+    }
+
+    fn clean(&self) {
+        let _ = fs::remove_file(&self.snapshot);
+        let _ = fs::remove_file(&self.zip_tmp);
+    }
+
+    /// A consistent copy of the database, even while the server keeps
+    /// running. The only step that needs the live connection.
+    fn snapshot(&self, conn: &Connection) -> Result<()> {
+        conn.execute("VACUUM INTO ?1", [self.snapshot.to_string_lossy().as_ref()]).context("copying the database")?;
+        Ok(())
+    }
+
+    /// Builds the backup file from the snapshot alone.
+    fn pack(&self, dir: &Path, passphrase: Option<&str>) -> Result<String> {
+        let conn = Connection::open_with_flags(&self.snapshot, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut zip = zip::ZipWriter::new(private_file(&self.zip_tmp)?);
         let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
         let manifest = serde_json::json!({
             "app": "davit",
@@ -93,11 +112,9 @@ pub fn create(conn: &Connection, dir: &Path, passphrase: Option<&str>, tag: &str
         });
         zip.start_file("manifest.json", opts)?;
         zip.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
-        zip.start_file("davit.db", opts)?;
-        io::copy(&mut File::open(&snapshot)?, &mut zip)?;
-        for user in db::users(conn)? {
-            for book in db::books(conn, user.id)? {
-                for card in db::cards(conn, book.id)? {
+        for user in db::users(&conn)? {
+            for book in db::books(&conn, user.id)? {
+                for card in db::cards(&conn, book.id)? {
                     zip.start_file(format!("contacts/{}/{}/{}", user.username, book.slug, entry_name(&card.href)), opts)?;
                     zip.write_all(card.vcard.as_bytes())?;
                 }
@@ -106,26 +123,46 @@ pub fn create(conn: &Connection, dir: &Path, passphrase: Option<&str>, tag: &str
                 zip.write_all(book.name.as_bytes())?;
             }
         }
+        drop(conn);
+        zip.start_file("davit.db", opts)?;
+        io::copy(&mut File::open(&self.snapshot)?, &mut zip)?;
         zip.finish()?.sync_all()?;
-        let name = if let Some(pass) = passphrase {
-            let name = format!("{base}.zip.age");
+        if let Some(pass) = passphrase {
+            let name = format!("{}.zip.age", self.base);
             let mut recipient = age::scrypt::Recipient::new(SecretString::from(pass.to_owned()));
             recipient.set_work_factor(WORK_FACTOR);
             let enc = age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             let mut out = enc.wrap_output(private_file(&dir.join(&name))?)?;
-            io::copy(&mut File::open(&zip_tmp)?, &mut out)?;
+            io::copy(&mut File::open(&self.zip_tmp)?, &mut out)?;
             out.finish()?.sync_all()?;
-            name
+            Ok(name)
         } else {
-            let name = format!("{base}.zip");
-            fs::rename(&zip_tmp, dir.join(&name))?;
-            name
-        };
-        Ok(name)
-    })();
-    let _ = fs::remove_file(&snapshot);
-    let _ = fs::remove_file(&zip_tmp);
+            let name = format!("{}.zip", self.base);
+            fs::rename(&self.zip_tmp, dir.join(&name))?;
+            Ok(name)
+        }
+    }
+}
+
+/// Writes a backup into `dir` and returns its file name. `tag` goes into
+/// the name (`auto`, `manual`, `upgrade`).
+pub fn create(conn: &Connection, dir: &Path, passphrase: Option<&str>, tag: &str) -> Result<String> {
+    let run = Run::begin(dir, tag)?;
+    let result = run.snapshot(conn).and_then(|()| run.pack(dir, passphrase));
+    run.clean();
+    result
+}
+
+/// `create` for the running server: the shared connection is held only
+/// while the database is copied (a moment), not while the copy is zipped
+/// and encrypted, so sync and the web interface carry on meanwhile.
+pub fn create_live(db: &parking_lot::Mutex<Connection>, dir: &Path, passphrase: Option<&str>, tag: &str) -> Result<String> {
+    let run = Run::begin(dir, tag)?;
+    // Its own statement, so the lock is released before packing starts.
+    let copied = run.snapshot(&db.lock());
+    let result = copied.and_then(|()| run.pack(dir, passphrase));
+    run.clean();
     result
 }
 
@@ -135,12 +172,18 @@ fn entry_name(href: &str) -> String {
     if href.starts_with('.') { format!("_{href}") } else { href.to_string() }
 }
 
-/// Deletes all but the newest `keep` automatic backups. Manual and
-/// pre-restore backups are only ever removed by the user.
+/// How many of the backups taken before upgrades are kept.
+const KEEP_UPGRADE: usize = 3;
+
+/// Deletes all but the newest `keep` automatic backups and the newest few
+/// taken before upgrades. Backups made by hand, uploaded, or taken before a
+/// restore are only ever removed by the user.
 pub fn prune(dir: &Path, keep: usize) -> Result<()> {
-    let auto: Vec<Info> = list(dir)?.into_iter().filter(|b| b.name.contains("-auto.")).collect();
-    for old in auto.iter().skip(keep.max(1)) {
-        fs::remove_file(dir.join(&old.name))?;
+    let all = list(dir)?;
+    for (tag, keep) in [("-auto.", keep.max(1)), ("-upgrade.", KEEP_UPGRADE)] {
+        for old in all.iter().filter(|b| b.name.contains(tag)).skip(keep) {
+            fs::remove_file(dir.join(&old.name))?;
+        }
     }
     Ok(())
 }
@@ -295,19 +338,20 @@ pub async fn scheduler(state: State) {
         let st = state.clone();
         let res = tokio::task::spawn_blocking(move || -> Result<()> {
             let _guard = st.backup_lock.blocking_lock();
-            let conn = st.db.lock();
-            db::tidy(&conn, st.cfg.trash_days)?;
-            let every = st.cfg.backup_every_hours;
-            if every <= 0 {
-                return Ok(());
+            let dir = st.cfg.backup_dir();
+            {
+                let conn = st.db.lock();
+                db::tidy(&conn, st.cfg.trash_days)?;
+                let every = st.cfg.backup_every_hours;
+                let last: i64 = db::meta(&conn, "last_auto_backup")?.and_then(|v| v.parse().ok()).unwrap_or(0);
+                if every <= 0 || db::now() - last < every * 3600 {
+                    // Still tidy up after backups made by an upgrade.
+                    return prune(&dir, st.cfg.backup_keep);
+                }
             }
-            let last: i64 = db::meta(&conn, "last_auto_backup")?.and_then(|v| v.parse().ok()).unwrap_or(0);
-            if db::now() - last < every * 3600 {
-                return Ok(());
-            }
-            let name = create(&conn, &st.cfg.backup_dir(), st.cfg.backup_passphrase.as_deref(), "auto")?;
-            db::set_meta(&conn, "last_auto_backup", &db::now().to_string())?;
-            prune(&st.cfg.backup_dir(), st.cfg.backup_keep)?;
+            let name = create_live(&st.db, &dir, st.cfg.backup_passphrase.as_deref(), "auto")?;
+            db::set_meta(&st.db.lock(), "last_auto_backup", &db::now().to_string())?;
+            prune(&dir, st.cfg.backup_keep)?;
             tracing::info!("automatic backup written: {name}");
             Ok(())
         })
@@ -438,12 +482,18 @@ mod tests {
         assert!(valid_name("davit-20261114-120000-auto.zip") && valid_name("davit-20261114-120000-manual.zip.age"));
         assert!(!valid_name("../davit-x.zip") && !valid_name("davit-.zip") && !valid_name("other.zip") && !valid_name("davit-a/b.zip"));
         let dir = temp();
-        for n in ["davit-1-auto.zip", "davit-2-auto.zip", "davit-3-auto.zip", "davit-0-manual.zip"] {
+        for n in [
+            "davit-1-auto.zip", "davit-2-auto.zip", "davit-3-auto.zip", "davit-0-manual.zip", "davit-4-upgrade.zip",
+            "davit-5-upgrade.zip", "davit-6-upgrade.zip", "davit-7-upgrade.zip",
+        ] {
             fs::write(dir.join(n), b"x").unwrap();
         }
         prune(&dir, 2).unwrap();
         let left: Vec<String> = list(&dir).unwrap().into_iter().map(|b| b.name).collect();
-        assert_eq!(left, vec!["davit-3-auto.zip", "davit-2-auto.zip", "davit-0-manual.zip"]);
+        assert_eq!(
+            left,
+            vec!["davit-7-upgrade.zip", "davit-6-upgrade.zip", "davit-5-upgrade.zip", "davit-3-auto.zip", "davit-2-auto.zip", "davit-0-manual.zip"]
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

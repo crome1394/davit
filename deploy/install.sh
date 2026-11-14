@@ -30,7 +30,7 @@ install -m 755 "$BIN" /usr/local/bin/davit.new
 # without changing it). Safe while the old version is still running.
 if [[ -f /var/lib/davit/davit.db ]]; then
   echo "Backing up before the upgrade..."
-  runuser -u davit -- /usr/local/bin/davit.new backup || {
+  runuser -u davit -- /usr/local/bin/davit.new backup --before-upgrade || {
     rm -f /usr/local/bin/davit.new
     echo "The pre-upgrade backup failed; not upgrading." >&2
     exit 1

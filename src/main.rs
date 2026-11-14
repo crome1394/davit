@@ -17,6 +17,7 @@ Usage:
   davit user reset-2fa <name>   turn off two-step sign-in for an account
   davit user list               list accounts
   davit backup                  write a backup now
+  davit backup --before-upgrade the same, kept only until newer ones exist
   davit restore <file>          replace the database with a backup's copy
                                 (stop the server first; refused otherwise)
   davit --version
@@ -75,7 +76,8 @@ fn main() -> Result<()> {
         ["user", "passwd", name] => user_passwd(name),
         ["user", "reset-2fa", name] => user_reset_2fa(name),
         ["user", "list"] => user_list(),
-        ["backup"] => backup_now(),
+        ["backup"] => backup_now("manual"),
+        ["backup", "--before-upgrade"] => backup_now("upgrade"),
         ["restore", file] => restore(file),
         _ => {
             eprintln!("{HELP}");
@@ -173,10 +175,11 @@ fn user_list() -> Result<()> {
     Ok(())
 }
 
-fn backup_now() -> Result<()> {
+fn backup_now(tag: &str) -> Result<()> {
     let cfg = Config::from_env()?;
     let conn = open_db(&cfg)?;
-    let name = backup::create(&conn, &cfg.backup_dir(), cfg.backup_passphrase.as_deref(), "manual")?;
+    let name = backup::create(&conn, &cfg.backup_dir(), cfg.backup_passphrase.as_deref(), tag)?;
+    backup::prune(&cfg.backup_dir(), cfg.backup_keep)?;
     println!("{}", cfg.backup_dir().join(name).display());
     Ok(())
 }

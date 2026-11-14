@@ -18,13 +18,15 @@ So a backup restores Davit completely, and is still useful without Davit.
 |---|---|
 | Automatic | Every `DAVIT_BACKUP_EVERY_HOURS` (24); the newest `DAVIT_BACKUP_KEEP` (14) are kept |
 | Manual | **Settings → Backups → Back up now**, or `davit backup` on the server. Never removed automatically |
-| Before upgrades | `deploy/install.sh` makes one before replacing the binary |
+| Before upgrades | `deploy/install.sh` makes one before replacing the binary; the newest three are kept |
 
 Only an administrator (the first account) sees the Backups tab.
 
-Backups sit on the same disk as the data. Copy them elsewhere: download
-from the Backups tab, or copy `<data>/backups/` with your usual tool. A
-Proxmox backup of the whole container covers this too.
+**Backups sit on the same disk as the data, so on their own they do not
+protect against losing that disk.** Keep a copy somewhere else. The least
+effort is a scheduled Proxmox backup of the whole container to other
+storage (Datacenter → Backup); otherwise download from the Backups tab now
+and then, or copy `<data>/backups/` with your usual tool.
 
 ## Encryption
 

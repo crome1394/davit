@@ -1347,8 +1347,7 @@ async fn create_backup(AxState(state): AxState<State>, auth: Auth) -> R {
     let st = state.clone();
     let name = tokio::task::spawn_blocking(move || {
         let _guard = st.backup_lock.blocking_lock();
-        let conn = st.db.lock();
-        backup::create(&conn, &st.cfg.backup_dir(), st.cfg.backup_passphrase.as_deref(), "manual")
+        backup::create_live(&st.db, &st.cfg.backup_dir(), st.cfg.backup_passphrase.as_deref(), "manual")
     })
     .await
     .map_err(|e| anyhow::anyhow!(e))??;
