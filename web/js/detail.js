@@ -2,7 +2,7 @@
 
 import { get, post } from './api.js';
 import { h, add, clear, icon, iconButton, button, menu, showError, avatar, when, prettyDate, capital, dialog, download, toast, copyText } from './dom.js';
-import { state, go, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState } from './app.js';
+import { state, go, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState, setMe } from './app.js';
 
 export function typeLabel(item) {
   if (item.type === 'custom') return item.label;
@@ -43,6 +43,7 @@ export async function showDetail(main, id) {
   const name = c.fullName || summary.name || '(No name)';
   document.title = `${name} · Davit`;
   const reload = () => showDetail(main, id);
+  const isMe = state.session.user.me && state.session.user.me.id === id;
   const job = [c.title, c.department, c.company].filter(Boolean).join(' · ');
 
   const more = (ev) => {
@@ -52,6 +53,8 @@ export async function showDetail(main, id) {
       { label: 'Show QR code', icon: 'qr', run: () => qrDialog(id, name) },
       { label: 'History', icon: 'clock', run: () => historyDialog(id, reload) },
       state.session.books.length > 1 ? { label: 'Move to…', icon: 'move', run: () => moveContacts(b, [id], () => go('#/')) } : null,
+      isMe ? { label: 'This is not me', icon: 'user', run: async () => { await setMe(null); reload(); } }
+        : { label: 'This is me', icon: 'user', run: async () => { await setMe(id); reload(); } },
       '-',
       { label: 'Delete', icon: 'trash', danger: true, run: () => removeContacts([id], () => go('#/')) },
     ]);
@@ -67,7 +70,7 @@ export async function showDetail(main, id) {
   const hero = h('div', { class: 'hero' },
     avatar({ id, name, etag: data.etag, hasPhoto: c.hasPhoto }, 'huge'),
     h('div', {},
-      h('h1', {}, name),
+      h('h1', {}, name, isMe ? h('span', { class: 'chip you', title: 'Marked as your own contact' }, 'You') : null),
       c.nickname ? h('p', { class: 'sub' }, `"${c.nickname}"`) : null,
       (c.phoneticGiven || c.phoneticFamily) ? h('p', { class: 'sub' }, [c.phoneticGiven, c.phoneticFamily].filter(Boolean).join(' ')) : null,
       job ? h('p', { class: 'sub' }, job) : null,

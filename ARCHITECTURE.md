@@ -93,6 +93,9 @@ SQLite, one file, WAL mode, `synchronous=FULL`. Schema version in
 | `trash` | Deleted cards, restorable |
 | `history` | Previous versions of each card (25 per card) |
 | `labels` | Labels created in the UI that no contact carries yet |
+
+`users.me_uid` (schema 2) is the UID of the contact an account marked as
+its owner; it is looked up among that account's own address books only.
 | `audit` | Sign-ins, refusals and administrative actions |
 | `meta` | Small values such as the time of the last automatic backup |
 

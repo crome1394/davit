@@ -23,6 +23,23 @@ export const bookPath = () => `/books/${state.bookId}`;
 export const currentBook = () => state.session.books.find((b) => b.id === state.bookId);
 export const setting = (key, fallback) => (state.session.settings[key] ?? fallback);
 
+// The contact the signed-in person marked as themselves, with its current
+// photo when it is in the list on screen.
+export function meContact() {
+  const me = state.session.user.me;
+  if (!me) return null;
+  return state.contacts.find((c) => c.id === me.id) || me;
+}
+
+export async function setMe(contactId) {
+  try {
+    await put('/account/me', { contactId });
+    await loadSession();
+    changed();
+    toast(contactId ? 'Marked as your own contact. Your picture now comes from it.' : 'No longer marked as your own contact.');
+  } catch (e) { showError(e); }
+}
+
 export function go(hash) {
   if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange'));
   else location.hash = hash;

@@ -565,6 +565,14 @@ td .chip, .table .chip { margin-left: 8px; }
 .chip.warn { border-color: #c77700; color: #c77700; }
 .more-libs { margin-top: 10px; }
 .more-libs summary { cursor: pointer; color: var(--accent); font-size: .92rem; padding: 6px 0; }
+.me-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.me-row div { display: grid; }
+.card-foot.start { justify-content: flex-start; }
+.pick-list { display: grid; gap: 2px; margin-top: 10px; max-height: min(52vh, 420px); overflow-y: auto; }
+.pick-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border: 0; background: none; border-radius: 10px; cursor: pointer; color: var(--text); font: inherit; text-align: left; }
+.pick-row:hover, .pick-row:focus-visible { background: var(--hover); }
+.pick-row .sub { color: var(--muted); font-size: .88rem; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
+.chip.you { margin-left: 10px; vertical-align: middle; font-size: .75rem; font-weight: 600; border-color: var(--accent); color: var(--accent); }
 .advice { margin-top: 12px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 8px 8px 0; }
 .advice p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
 

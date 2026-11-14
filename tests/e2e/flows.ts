@@ -221,6 +221,28 @@ await p.waitForSelector(".fix-photos li", { timeout: 30000 });
 check("a link that cannot be fetched is reported", (await text(".fix-photos li")).includes("Yan Linked"));
 await shot("photo-links");
 
+// ---- "this is me": the account's picture comes from a contact
+await p.goto(`${BASE}/#/settings/account`);
+await sleep(500);
+await clickText(".btn", "Choose a contact");
+await p.waitForSelector(".pick-row");
+await p.type("dialog[open] input[type=search]", "zed");
+await sleep(200);
+check("the picker searches", (await p.$$(".pick-row")).length === 1);
+await p.click(".pick-row");
+await p.waitForSelector(".me-row");
+check("the chosen contact is shown in the profile", (await text(".me-row")).includes("Zed"));
+check("its photo is the account picture", !!(await p.$(".topbar .account img")));
+await shot("profile");
+await clickText(".me-row a", "Open contact");
+await p.waitForSelector(".hero");
+check("the contact is marked as you", (await text(".hero h1")).includes("You"));
+await p.click('.detail-head .icon-btn[title="More"]');
+await sleep(200);
+await clickText(".menu-item", "This is not me");
+await sleep(700);
+check("the mark can be removed", !(await p.$(".topbar .account img")) && !(await text(".hero h1")).includes("You"));
+
 // ---- server tab
 await p.goto(`${BASE}/#/settings/server`);
 await p.waitForSelector(".gauge");

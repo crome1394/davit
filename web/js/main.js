@@ -6,7 +6,7 @@ import {
 } from './dom.js';
 import {
   state, onChange, go, loadSession, loadContacts, chooseBook, sorted, labelCount, removeContacts, setStar,
-  labelMenu, exportContacts, moveContacts, mergeContacts, createLabel, bookPath, emptyState, saveSettings, setting,
+  labelMenu, exportContacts, moveContacts, mergeContacts, createLabel, bookPath, emptyState, saveSettings, setting, meContact,
 } from './app.js';
 import { showLogin } from './login.js';
 import { showDetail } from './detail.js';
@@ -15,7 +15,7 @@ import { showMerge, showTrash, importDialog } from './pages.js';
 import { showSettings } from './settings.js';
 
 const root = document.getElementById('app');
-let mainEl, sideEl, searchEl;
+let mainEl, sideEl, searchEl, accountEl;
 let route = { name: 'list' };
 let cursor = -1;        // keyboard position in the list
 let lastClicked = null; // for shift-click ranges
@@ -59,13 +59,21 @@ function frame() {
     h('div', { class: 'search' }, icon('search'), searchEl),
     h('div', { class: 'topbar-end' },
       iconButton('settings', 'Settings', () => go('#/settings')),
-      h('button', { class: 'account', type: 'button', title: 'Account', onclick: accountMenu },
-        avatar({ name: state.session.user.displayName || state.session.user.username }, 'small')),
+      accountEl = h('button', { class: 'account', type: 'button', title: 'Account', onclick: accountMenu }),
     ));
+  renderAccount();
   sideEl = h('nav', { class: 'sidebar', 'aria-label': 'Sections' });
   mainEl = h('main', { class: 'main', tabIndex: -1 });
   const scrim = h('div', { class: 'scrim', onclick: () => document.body.classList.remove('nav-open') });
   add(clear(root), top, h('div', { class: 'layout' }, sideEl, scrim, mainEl));
+}
+
+// The picture in the corner: the person's own contact if they marked one,
+// otherwise their initials.
+function renderAccount() {
+  const u = state.session.user;
+  const me = meContact();
+  add(clear(accountEl), avatar(me && me.hasPhoto ? me : { name: u.displayName || u.username }, 'small'));
 }
 
 function accountMenu(ev) {
@@ -410,7 +418,7 @@ async function start() {
     return;
   }
   frame();
-  onChange(() => { renderSide(); renderMain({ keepScroll: true }); });
+  onChange(() => { renderAccount(); renderSide(); renderMain({ keepScroll: true }); });
   window.addEventListener('hashchange', onRoute);
   document.addEventListener('keydown', onKey);
   window.addEventListener('davit:signed-out', () => location.reload());

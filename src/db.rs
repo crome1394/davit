@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::contact;
 use crate::vcard;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// Earlier versions of one card kept for the "History" list.
 const HISTORY_PER_CARD: i64 = 25;
@@ -215,6 +215,15 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             COMMIT;",
         )?;
     }
+    if version < 2 {
+        // The contact an account has marked as its owner ("this is me").
+        conn.execute_batch(
+            "BEGIN;
+            ALTER TABLE users ADD COLUMN me_uid TEXT;
+            PRAGMA user_version = 2;
+            COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -232,10 +241,12 @@ pub struct User {
     pub totp_last_step: i64,
     pub recovery: String,
     pub settings: String,
+    /// UID of the contact that is this account's owner, if one is chosen.
+    pub me_uid: Option<String>,
 }
 
 const USER_COLS: &str =
-    "id, username, display_name, password_hash, is_admin, totp_secret, totp_enabled, totp_last_step, recovery, settings";
+    "id, username, display_name, password_hash, is_admin, totp_secret, totp_enabled, totp_last_step, recovery, settings, me_uid";
 
 fn user_row(r: &Row) -> rusqlite::Result<User> {
     Ok(User {
@@ -249,6 +260,7 @@ fn user_row(r: &Row) -> rusqlite::Result<User> {
         totp_last_step: r.get(7)?,
         recovery: r.get(8)?,
         settings: r.get(9)?,
+        me_uid: r.get(10)?,
     })
 }
 
@@ -326,6 +338,26 @@ pub fn set_profile(conn: &Connection, user_id: i64, display_name: &str, settings
         params![user_id, display_name, settings],
     )?;
     Ok(())
+}
+
+pub fn set_me(conn: &Connection, user_id: i64, uid: Option<&str>) -> Result<()> {
+    conn.execute("UPDATE users SET me_uid = ?2 WHERE id = ?1", params![user_id, uid])?;
+    Ok(())
+}
+
+/// The account's own contact, wherever in its address books it now is:
+/// (id, name, etag, has a photo). `None` when none is chosen or the chosen
+/// one has been deleted.
+pub fn me_card(conn: &Connection, user: &User) -> Result<Option<(i64, String, String, bool)>> {
+    let Some(uid) = user.me_uid.as_deref() else { return Ok(None) };
+    Ok(conn
+        .query_row(
+            "SELECT id, name, etag, has_photo FROM cards WHERE uid = ?1 AND is_group = 0
+             AND book_id IN (SELECT id FROM addressbooks WHERE user_id = ?2) ORDER BY id LIMIT 1",
+            params![uid, user.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?)
 }
 
 // ------------------------------------------------------------- sessions
@@ -1265,6 +1297,36 @@ mod tests {
         purge_trash(&conn, book, &[id]).unwrap();
         assert!(history(&conn, book, "u1").unwrap().is_empty(), "gone with the contact");
         assert_eq!(history(&conn, book, "u2").unwrap().len(), 1, "others untouched");
+    }
+
+    #[test]
+    fn an_older_database_is_upgraded_in_place() {
+        let (conn, book) = setup();
+        put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        // Put it back the way version 1 left it.
+        conn.execute_batch("ALTER TABLE users DROP COLUMN me_uid; PRAGMA user_version = 1;").unwrap();
+        migrate(&conn).unwrap();
+        let user = user_by_name(&conn, "ada").unwrap().unwrap();
+        assert_eq!(user.me_uid, None);
+        assert_eq!(card_count(&conn, book).unwrap(), 1, "contacts are untouched");
+        migrate(&conn).unwrap();
+    }
+
+    #[test]
+    fn the_owners_contact_follows_the_contact() {
+        let (conn, book) = setup();
+        let user = || user_by_name(&conn, "ada").unwrap().unwrap();
+        assert!(me_card(&conn, &user()).unwrap().is_none());
+        let put = put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        set_me(&conn, user().id, Some("u1")).unwrap();
+        assert_eq!(me_card(&conn, &user()).unwrap().unwrap().0, put.id);
+        // Another account with a contact of the same UID is not it.
+        let bob = create_user(&conn, "bob", "hash", false).unwrap();
+        set_me(&conn, bob, Some("u1")).unwrap();
+        assert!(me_card(&conn, &user_by_id(&conn, bob).unwrap().unwrap()).unwrap().is_none());
+        // Deleted: the link simply stops resolving.
+        delete_card(&conn, book, "a.vcf", "test").unwrap();
+        assert!(me_card(&conn, &user()).unwrap().is_none());
     }
 
     #[test]

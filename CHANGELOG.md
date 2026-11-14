@@ -26,6 +26,11 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Your own contact**: mark the contact that is you (a contact's ⋮ →
+  "This is me", or Settings → Account) and its photo becomes your picture
+  in Davit. Only the link is stored; the contact, the user name and the
+  password are untouched.
+
 - **Settings → Server** (administrators): gauges for disk, memory, the
   largest address book against the memory one sync answer needs, and the
   largest contact against its upload limit, each turning amber at 70% and

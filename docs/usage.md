@@ -76,6 +76,15 @@ that cannot be read are listed; the rest are imported.
 single contact can be exported from their own menus. A contact's
 **Show QR code** lets another phone add it with its camera.
 
+## Your own contact
+
+A contact's ⋮ → **This is me**, or **Settings → Account → Your own
+contact**, marks the contact that is you. Its photo becomes your picture in
+the corner; change the photo on the contact to change the picture. Nothing
+else is linked: the contact is not edited, and your user name, display name
+and password stay as they are. If the contact is deleted the mark simply
+lapses.
+
 ## Server (administrators)
 
 **Settings → Server** shows how full the server is: disk, memory, the

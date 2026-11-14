@@ -461,3 +461,25 @@ async fn only_vcard_3_is_offered_and_4_can_be_converted() {
     assert_eq!(s.dav("GET", &format!("{BOOK}a.vcf"), &[], "").await.body, CARD);
 }
 
+#[tokio::test]
+async fn an_account_can_mark_its_own_contact() {
+    let s = server();
+    s.dav("PUT", &format!("{BOOK}a.vcf"), &[], CARD).await;
+    let cookie = s.login().await;
+    let session = || async { s.api("GET", "/api/session", &cookie, Value::Null).await.json() };
+    assert!(session().await["user"]["me"].is_null());
+    let book = session().await["books"][0]["id"].as_i64().unwrap();
+    let id = s.api("GET", &format!("/api/books/{book}/contacts"), &cookie, Value::Null).await.json()["contacts"][0]["id"].as_i64().unwrap();
+    assert_eq!(s.api("PUT", "/api/account/me", &cookie, json!({ "contactId": id })).await.status, StatusCode::OK);
+    let me = session().await["user"]["me"].clone();
+    assert_eq!((me["id"].as_i64(), me["name"].as_str()), (Some(id), Some("Ada Lovelace")));
+    // The contact itself is as the phone wrote it, and signing in is unchanged.
+    assert_eq!(s.dav("GET", &format!("{BOOK}a.vcf"), &[], "").await.body, CARD);
+    assert_eq!(session().await["user"]["username"], json!("ada"));
+    s.login().await;
+    // A contact that is not this account's cannot be chosen.
+    assert_eq!(s.api("PUT", "/api/account/me", &cookie, json!({ "contactId": 999_999 })).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(s.api("PUT", "/api/account/me", &cookie, json!({ "contactId": null })).await.status, StatusCode::OK);
+    assert!(session().await["user"]["me"].is_null());
+}
+

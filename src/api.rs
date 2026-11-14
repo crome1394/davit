@@ -168,6 +168,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/history/{id}", get(history_entry))
         .route("/history/{id}/restore", post(restore_history))
         .route("/account", put(update_account))
+        .route("/account/me", put(set_me))
         .route("/account/password", post(change_password))
         .route("/account/security", get(security))
         .route("/account/totp/start", post(totp_start))
@@ -311,12 +312,15 @@ fn books_json(conn: &Connection, user_id: i64) -> anyhow::Result<Value> {
 async fn session(AxState(state): AxState<State>, auth: Auth) -> R {
     let conn = state.db.lock();
     let settings: Value = serde_json::from_str(&auth.user.settings).unwrap_or_else(|_| json!({}));
+    let me = db::me_card(&conn, &auth.user)?
+        .map(|(id, name, etag, has_photo)| json!({ "id": id, "name": name, "etag": etag, "hasPhoto": has_photo }));
     ok(json!({
         "user": {
             "username": auth.user.username,
             "displayName": auth.user.display_name,
             "admin": auth.user.is_admin,
             "totp": auth.user.totp_enabled,
+            "me": me,
         },
         "books": books_json(&conn, auth.user.id)?,
         "settings": settings,
@@ -1199,6 +1203,31 @@ async fn purge_trash(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i
 }
 
 // -------------------------------------------------------------- account
+
+#[derive(Deserialize)]
+struct MeBody {
+    #[serde(default, rename = "contactId")]
+    contact_id: Option<i64>,
+}
+
+/// Marks one of the account's own contacts as its owner, or clears the
+/// mark. Only the link is stored: the contact is not changed, and neither
+/// are the user name, the display name or the password.
+async fn set_me(AxState(state): AxState<State>, auth: Auth, Json(body): Json<MeBody>) -> R {
+    let conn = state.db.lock();
+    let uid = match body.contact_id {
+        Some(id) => {
+            let card = card_of(&conn, &auth, id)?;
+            if card.is_group {
+                return Err(bad("That is a label, not a person."));
+            }
+            Some(card.uid)
+        }
+        None => None,
+    };
+    db::set_me(&conn, auth.user.id, uid.as_deref())?;
+    ok(json!({ "ok": true }))
+}
 
 #[derive(Deserialize)]
 struct AccountBody {

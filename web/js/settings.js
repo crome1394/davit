@@ -1,8 +1,8 @@
 // Settings: account, phone sync, security, backups, address books.
 
 import { api, get, post, put, del } from './api.js';
-import { h, add, clear, button, iconButton, icon, showError, when, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
-import { state, go, loadSession, loadContacts, changed, saveSettings, setting } from './app.js';
+import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
+import { state, go, loadSession, loadContacts, changed, saveSettings, setting, meContact, setMe, sorted } from './app.js';
 
 const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']];
 // Tabs only an administrator sees.
@@ -47,6 +47,7 @@ export async function showSettings(main, tab) {
 
 async function account(redraw) {
   const u = state.session.user;
+  const me = meContact();
   const name = h('input', { class: 'input', value: u.displayName });
   const theme = h('select', { class: 'input', onchange: () => { localStorage.setItem('davit.theme', theme.value); window.dispatchEvent(new Event('davit:theme')); } },
     [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => h('option', { value: v, selected: (localStorage.getItem('davit.theme') || 'system') === v }, t)));
@@ -62,6 +63,12 @@ async function account(redraw) {
       h('div', { class: 'card-foot' }, button('Save', async () => {
         try { await put('/account', { displayName: name.value }); await loadSession(); toast('Saved.'); redraw(); } catch (e) { showError(e); }
       }, { kind: 'primary' }))),
+    card('Your own contact',
+      me
+        ? h('div', { class: 'me-row' }, avatar(me), h('div', {}, h('strong', {}, me.name || '(No name)'), h('a', { href: `#/c/${me.id}` }, 'Open contact')),
+          h('span', { class: 'grow' }), button('Change', () => pickMe(redraw), { kind: 'text' }), button('Remove', async () => { await setMe(null); redraw(); }, { kind: 'text danger' }))
+        : h('div', { class: 'card-foot start' }, button('Choose a contact', () => pickMe(redraw), { icon: 'user' })),
+      h('p', { class: 'hint' }, 'Mark the contact that is you, and its photo becomes your picture here. To change the picture, change that contact\'s photo. Only the link is stored: the contact is not changed, and your user name, display name and password stay exactly as they are.')),
     card('Appearance', field('Theme', theme, 'Remembered on this device.'), field('Sort contacts by', sort)),
     card('Password',
       h('p', { class: 'hint' }, 'This password is for signing in here. Phones and other sync clients use their own sync passwords, which this does not change.'),
@@ -77,6 +84,28 @@ async function account(redraw) {
       field('Current password', cur), field('New password', next, 'At least 10 characters.'), field('New password, again', again),
       h('div', { class: 'card-foot' }, button('Change password', null, { kind: 'primary', type: 'submit' })))),
   ];
+}
+
+// Chooses the contact that is the signed-in person, from the open address book.
+async function pickMe(redraw) {
+  if (!state.loaded) await loadContacts();
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search contacts', 'aria-label': 'Search contacts' });
+  const list = h('div', { class: 'pick-list' });
+  let close = () => {};
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const found = sorted(state.contacts).filter((c) => !q || c.search.includes(q)).slice(0, 50);
+    add(clear(list), found.length ? found.map((c) => h('button', {
+      type: 'button', class: 'pick-row',
+      onclick: async () => { close(); await setMe(c.id); redraw(); },
+    }, avatar(c), h('span', {}, c.name || '(No name)'), h('span', { class: 'sub' }, c.emails[0] || c.phones[0] || '')))
+      : h('p', { class: 'hint' }, state.contacts.length ? 'No contact matches.' : 'This address book has no contacts yet. Create one for yourself first.'));
+  };
+  search.oninput = draw;
+  draw();
+  const d = dialog({ title: 'Which contact is you?', body: [search, list], actions: [{ label: 'Cancel' }] });
+  close = () => d.close();
+  search.focus();
 }
 
 // ----------------------------------------------------------------- sync
