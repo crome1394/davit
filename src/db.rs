@@ -33,6 +33,28 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Marks the data folder as in use by a running server, for as long as the
+/// returned file is kept. A second server, or a `davit restore`, on the same
+/// folder is refused instead of pulling the database out from under the
+/// first. Other commands (accounts, backups) are safe beside a running
+/// server and do not take it.
+pub fn lock_data_dir(data: &Path) -> Result<std::fs::File> {
+    let path = data.join("davit.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            bail!("a Davit server is running on {}. Stop it first (systemctl stop davit).", data.display())
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(e).with_context(|| format!("locking {}", path.display())),
+    }
+}
+
 #[cfg(test)]
 pub fn open_memory() -> Connection {
     let conn = Connection::open_in_memory().unwrap();

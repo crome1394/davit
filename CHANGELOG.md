@@ -29,6 +29,10 @@ All notable changes to Davit. The format follows
 
 ### Fixed
 
+- `davit restore` refuses to run while the server is running on the same
+  data folder (it used to replace the database underneath it), and a
+  second server on the same folder refuses to start.
+
 - Deleting an address book no longer takes the contacts in its trash with
   it: a book can only be deleted once its trash is empty too.
 

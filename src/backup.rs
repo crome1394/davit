@@ -320,10 +320,13 @@ pub async fn scheduler(state: State) {
 /// backup. The server must be stopped. The current database is kept beside
 /// the new one, never deleted.
 pub fn restore_database(data: &Path, backup: &Path, passphrase: Option<&str>) -> Result<PathBuf> {
+    fs::create_dir_all(data)?;
+    // Held to the end: a server cannot start halfway through, and a running
+    // one (which would keep writing to the file being replaced) stops this.
+    let _lock = db::lock_data_dir(data)?;
     let mut file = File::open(backup).with_context(|| format!("opening {}", backup.display()))?;
     let encrypted = looks_encrypted(&mut file)?;
     let mut opened = open(file, encrypted, passphrase, data)?;
-    fs::create_dir_all(data)?;
     let incoming = data.join("davit.db.restoring");
     let _ = fs::remove_file(&incoming);
     opened.extract_db(&incoming)?;
@@ -401,8 +404,13 @@ mod tests {
         assert!(names.contains(&"Ada".to_string()) && names.contains(&"Bob".to_string()));
         assert!(db::trash(&conn, book).unwrap().iter().any(|t| t.name == "Carol"), "the removed contact is in the trash");
 
-        // Full restore brings the database back as it was at backup time.
+        // Full restore brings the database back as it was at backup time,
+        // but never under a running server.
         drop(conn);
+        let running = db::lock_data_dir(&dir).unwrap();
+        let refused = restore_database(&dir, &backups.join(&name), passphrase).unwrap_err();
+        assert!(refused.to_string().contains("Stop it first"), "{refused}");
+        drop(running);
         let kept = restore_database(&dir, &backups.join(&name), passphrase).unwrap();
         assert!(kept.exists());
         let conn = db::open(&dir.join("davit.db")).unwrap();

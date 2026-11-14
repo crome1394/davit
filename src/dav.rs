@@ -15,7 +15,7 @@
 
 use axum::Extension;
 use axum::extract::{Request, State as AxState};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::guard::Client;

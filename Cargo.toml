@@ -2,8 +2,8 @@
 name = "davit"
 version = "0.1.0"
 edition = "2024"
-# let-chains (`if let … && …`) need 1.88
-rust-version = "1.88"
+# File::try_lock needs 1.89 (let-chains, 1.88)
+rust-version = "1.89"
 license = "MIT"
 description = "A self-hosted contacts server: CardDAV sync plus a web UI, in one small binary"
 

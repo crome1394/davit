@@ -19,7 +19,7 @@ Usage:
   davit user list               list accounts
   davit backup                  write a backup now
   davit restore <file>          replace the database with a backup's copy
-                                (stop the server first)
+                                (stop the server first; refused otherwise)
   davit --version
 
 Settings come from DAVIT_* environment variables; see davit.env.example.";
@@ -201,6 +201,8 @@ async fn serve() -> Result<()> {
         .init();
     let cfg = Config::from_env()?;
     let conn = open_db(&cfg)?;
+    // Kept until the process ends.
+    let _running = db::lock_data_dir(&cfg.data)?;
     if db::users(&conn)?.is_empty() {
         tracing::warn!("no accounts yet: create one with `davit user add <name>`");
     }
