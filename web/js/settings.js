@@ -1,0 +1,297 @@
+// Settings: account, phone sync, security, backups, address books.
+
+import { api, get, post, put, del } from './api.js';
+import { h, add, clear, button, iconButton, icon, showError, when, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
+import { state, go, loadSession, loadContacts, changed, saveSettings, setting } from './app.js';
+
+const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['backups', 'Backups', 'archive']];
+
+function field(label, control, hint) {
+  return h('label', { class: 'field' }, h('span', {}, label), control, hint ? h('span', { class: 'hint' }, hint) : null);
+}
+
+function card(title, ...kids) {
+  return h('section', { class: 'card' }, h('h2', {}, title), kids);
+}
+
+function table(headers, rows, empty) {
+  if (!rows.length) return h('p', { class: 'hint' }, empty);
+  return h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+    h('thead', {}, h('tr', {}, headers.map((x) => h('th', {}, x)))),
+    h('tbody', {}, rows.map((r) => h('tr', {}, r.map((cell) => h('td', {}, cell)))))));
+}
+
+export async function showSettings(main, tab) {
+  document.title = 'Settings · Davit';
+  main.className = 'main page';
+  const tabs = TABS.filter(([id]) => id !== 'backups' || state.session.user.admin);
+  if (!tabs.some(([id]) => id === tab)) tab = 'account';
+  const body = h('div', { class: 'settings-body' }, h('p', { class: 'loading' }, 'Loading…'));
+  add(clear(main), 
+    h('div', { class: 'list-head' }, h('h1', {}, 'Settings')),
+    h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label, ic]) =>
+      h('a', { class: 'tab' + (id === tab ? ' active' : ''), href: `#/settings/${id}`, role: 'tab', 'aria-selected': String(id === tab) }, icon(ic), label))),
+    body);
+  const redraw = () => showSettings(main, tab);
+  try {
+    const parts = await { account, sync, security, books, backups }[tab](redraw);
+    add(clear(body), parts);
+  } catch (e) {
+    add(clear(body), h('p', { class: 'form-error' }, e.message));
+  }
+}
+
+// -------------------------------------------------------------- account
+
+async function account(redraw) {
+  const u = state.session.user;
+  const name = h('input', { class: 'input', value: u.displayName });
+  const theme = h('select', { class: 'input', onchange: () => { localStorage.setItem('davit.theme', theme.value); window.dispatchEvent(new Event('davit:theme')); } },
+    [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => h('option', { value: v, selected: (localStorage.getItem('davit.theme') || 'system') === v }, t)));
+  const sort = h('select', { class: 'input', onchange: () => saveSettings({ sort: sort.value }) },
+    [['given', 'First name'], ['family', 'Last name']].map(([v, t]) => h('option', { value: v, selected: setting('sort', 'given') === v }, t)));
+  const cur = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
+  const next = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minLength: 10 });
+  const again = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+  return [
+    card('Profile',
+      field('User name', h('input', { class: 'input', value: u.username, disabled: true }), 'Used to sign in and by sync clients. It cannot be changed here.'),
+      field('Display name', name),
+      h('div', { class: 'card-foot' }, button('Save', async () => {
+        try { await put('/account', { displayName: name.value }); await loadSession(); toast('Saved.'); redraw(); } catch (e) { showError(e); }
+      }, { kind: 'primary' }))),
+    card('Appearance', field('Theme', theme, 'Remembered on this device.'), field('Sort contacts by', sort)),
+    card('Password',
+      h('p', { class: 'hint' }, 'This password is for signing in here. Phones and other sync clients use their own sync passwords, which this does not change.'),
+      h('form', { onsubmit: async (ev) => {
+        ev.preventDefault();
+        if (next.value !== again.value) return showError(new Error('The two new passwords differ.'));
+        try {
+          await post('/account/password', { current: cur.value, new: next.value });
+          cur.value = next.value = again.value = '';
+          toast('Password changed. Other browsers were signed out.');
+        } catch (e) { showError(e); }
+      } },
+      field('Current password', cur), field('New password', next, 'At least 10 characters.'), field('New password, again', again),
+      h('div', { class: 'card-foot' }, button('Change password', null, { kind: 'primary', type: 'submit' })))),
+  ];
+}
+
+// ----------------------------------------------------------------- sync
+
+function copyRow(label, value) {
+  return h('div', { class: 'copy-row' }, h('span', {}, label), h('code', {}, value), iconButton('copy', `Copy ${label.toLowerCase()}`, () => copyText(value)));
+}
+
+async function sync(redraw) {
+  const sec = await get('/account/security');
+  const url = `${location.origin}/dav/`;
+  const create = async () => {
+    const label = await promptDialog('New sync password', 'Which device or app is it for?', '', 'Create', { hint: 'For example "Pixel phone" or "Thunderbird on laptop". One per device, so you can revoke each on its own.' });
+    if (!label || !label.trim()) return;
+    try {
+      const res = await post('/account/app-passwords', { label });
+      dialog({
+        title: 'Your new sync password',
+        body: [
+          h('p', {}, 'Enter these in the sync app. The password is shown only this once.'),
+          copyRow('Server address', url), copyRow('User name', res.username), copyRow('Password', res.password),
+          h('p', { class: 'hint' }, 'It only works for syncing. It cannot sign in to this website, and you can revoke it at any time.'),
+        ],
+        actions: [{ label: 'Done', kind: 'primary' }],
+        onclose: redraw,
+      });
+    } catch (e) { showError(e); }
+  };
+  return [
+    card('Connect a phone or app',
+      h('p', {}, 'Davit speaks CardDAV, so any CardDAV client can sync with it. On Android, use DAVx5:'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Create a sync password below.'),
+        h('li', {}, 'In DAVx5, add an account and choose ', h('strong', {}, 'Login with URL and user name'), '.'),
+        h('li', {}, 'Enter the server address, your user name and the sync password.'),
+        h('li', {}, 'Tick the address book to sync. Either "contact group method" works: Davit reads labels both ways.')),
+      copyRow('Server address', url), copyRow('User name', state.session.user.username)),
+    card('Sync passwords',
+      table(['Device', 'Created', 'Last used', 'From', ''], sec.appPasswords.map((p) => [
+        p.label, when(p.created, { time: false }), p.lastUsed ? when(p.lastUsed) : 'Never',
+        p.lastIp ? h('span', { title: p.lastAgent }, `${p.lastIp}${p.lastAgent ? ` · ${p.lastAgent.split(/[/ ]/)[0]}` : ''}`) : '',
+        button('Revoke', async () => {
+          if (!await confirmDialog('Revoke sync password', `"${p.label}" will stop syncing until it gets a new password.`, 'Revoke', { danger: true })) return;
+          try { await del(`/account/app-passwords/${p.id}`); redraw(); } catch (e) { showError(e); }
+        }, { kind: 'text danger' }),
+      ]), 'No sync passwords yet.'),
+      h('div', { class: 'card-foot' }, button('Create sync password', create, { kind: 'primary', icon: 'plus' }))),
+  ];
+}
+
+// ------------------------------------------------------------- security
+
+const ACTIONS = {
+  login: 'Signed in', 'login-denied': 'Sign-in refused', logout: 'Signed out', 'sync-denied': 'Sync sign-in refused',
+  'password-changed': 'Password changed', 'two-step-enabled': 'Two-step sign-in turned on', 'two-step-disabled': 'Two-step sign-in turned off',
+  'recovery-code-used': 'Recovery code used', 'sync-password-created': 'Sync password created', 'sync-password-revoked': 'Sync password revoked',
+  'session-ended': 'Browser signed out', import: 'Import', export: 'Export', 'backup-created': 'Backup created', 'backup-restored': 'Backup restored',
+  'backup-downloaded': 'Backup downloaded', 'backup-deleted': 'Backup deleted', 'book-deleted': 'Address book deleted', 'trash-emptied': 'Trash emptied',
+};
+
+async function security(redraw) {
+  const sec = await get('/account/security');
+  const startTotp = async () => {
+    let setup;
+    try { setup = await post('/account/totp/start'); } catch (e) { return showError(e); }
+    const code = h('input', { class: 'input', inputMode: 'numeric', autocomplete: 'one-time-code', placeholder: '123456' });
+    dialog({
+      title: 'Turn on two-step sign-in',
+      body: [
+        h('p', {}, 'Scan this with an authenticator app (Aegis, 2FAS, Google Authenticator, …), then enter the six-digit code it shows.'),
+        h('img', { class: 'qr', alt: 'QR code for the authenticator app', src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(setup.qr)}` }),
+        copyRow('Or type this key', setup.secret),
+        field('Code', code),
+      ],
+      actions: [{ label: 'Cancel' }, {
+        label: 'Turn on', kind: 'primary',
+        run: async () => {
+          const res = await post('/account/totp/enable', { code: code.value });
+          await loadSession();
+          dialog({
+            title: 'Save your recovery codes',
+            body: [
+              h('p', {}, 'If you lose the authenticator app, one of these signs you in instead. Each works once. Keep them somewhere safe; they are not shown again.'),
+              h('pre', { class: 'codes' }, res.recovery.join('\n')),
+              h('div', { class: 'card-foot' }, button('Copy', () => copyText(res.recovery.join('\n')), { icon: 'copy' })),
+            ],
+            actions: [{ label: 'I saved them', kind: 'primary' }],
+            onclose: redraw,
+          });
+          return true;
+        },
+      }],
+    });
+    code.focus();
+  };
+  const stopTotp = async () => {
+    const password = await promptDialog('Turn off two-step sign-in', 'Your password', '', 'Turn off', { type: 'password' });
+    if (!password) return;
+    try { await post('/account/totp/disable', { password }); await loadSession(); redraw(); } catch (e) { showError(e); }
+  };
+  return [
+    card('Two-step sign-in',
+      sec.totp
+        ? [h('p', {}, icon('check'), ' On. Signing in here needs your password and a code from your authenticator app.'),
+          h('p', { class: 'hint' }, `${sec.recoveryLeft} recovery code${sec.recoveryLeft === 1 ? '' : 's'} left. Sync passwords are not affected.`),
+          h('div', { class: 'card-foot' }, button('Turn off', stopTotp, { kind: 'text danger' }))]
+        : [h('p', {}, 'Adds a code from an authenticator app to your password when you sign in here. Phones keep syncing with their sync passwords.'),
+          h('div', { class: 'card-foot' }, button('Turn on', startTotp, { kind: 'primary', icon: 'shield' }))]),
+    card('Signed-in browsers',
+      table(['Browser', 'Address', 'Signed in', 'Last active', ''], sec.sessions.map((s) => [
+        h('span', { title: s.agent }, browserName(s.agent), s.current ? h('span', { class: 'chip' }, 'This one') : null),
+        s.ip, when(s.created), when(s.lastSeen),
+        s.current ? '' : button('Sign out', async () => { try { await del(`/account/sessions/${s.id}`); redraw(); } catch (e) { showError(e); } }, { kind: 'text danger' }),
+      ]), 'No sessions.')),
+    card('Recent activity',
+      table(['When', 'What', 'Detail', 'Address', 'App'], sec.audit.map((a) => [
+        when(a.ts), ACTIONS[a.action] || a.action, a.detail, a.ip, h('span', { title: a.agent }, browserName(a.agent)),
+      ]), 'Nothing yet.')),
+  ];
+}
+
+function browserName(agent) {
+  if (!agent) return '';
+  if (/DAVx5/i.test(agent)) return 'DAVx5';
+  const m = /(Firefox|Edg|OPR|Chrome|Safari|Thunderbird)\/[\d.]+/.exec(agent);
+  const names = { Edg: 'Edge', OPR: 'Opera' };
+  const os = /Android/.test(agent) ? 'Android' : /iPhone|iPad/.test(agent) ? 'iOS' : /Windows/.test(agent) ? 'Windows' : /Mac OS/.test(agent) ? 'macOS' : /Linux/.test(agent) ? 'Linux' : '';
+  if (!m) return agent.split(/[/ ]/)[0].slice(0, 24);
+  return `${names[m[1]] || m[1]}${os ? ` on ${os}` : ''}`;
+}
+
+// ---------------------------------------------------------------- books
+
+async function books(redraw) {
+  const refresh = async () => { await loadSession(); changed(); await loadContacts(); redraw(); };
+  return [card('Address books',
+    h('p', { class: 'hint' }, 'Most people need one. A second is useful to keep, say, work contacts apart; sync clients list each separately.'),
+    table(['Name', 'Sync address', ''], state.session.books.map((b) => [
+      b.name + (b.id === state.bookId ? ' (open)' : ''),
+      h('code', {}, `/dav/addressbooks/${state.session.user.username}/${b.slug}/`),
+      h('span', { class: 'row-acts' },
+        button('Rename', async () => {
+          const name = await promptDialog('Rename address book', 'Name', b.name);
+          if (!name || name === b.name) return;
+          try { await put(`/books/${b.id}`, { name }); refresh(); } catch (e) { showError(e); }
+        }, { kind: 'text' }),
+        state.session.books.length > 1 ? button('Delete', async () => {
+          if (!await confirmDialog('Delete address book', `Delete "${b.name}"? It must be empty. Its trash and history are removed with it.`, 'Delete', { danger: true })) return;
+          try {
+            await del(`/books/${b.id}`);
+            if (b.id === state.bookId) localStorage.removeItem('davit.book');
+            refresh();
+          } catch (e) { showError(e); }
+        }, { kind: 'text danger' }) : null),
+    ]), ''),
+    h('div', { class: 'card-foot' }, button('New address book', async () => {
+      const name = await promptDialog('New address book', 'Name', '', 'Create');
+      if (!name || !name.trim()) return;
+      try { await post('/books', { name }); refresh(); } catch (e) { showError(e); }
+    }, { icon: 'plus' })))];
+}
+
+// -------------------------------------------------------------- backups
+
+function size(bytes) {
+  return bytes > 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+async function backups(redraw) {
+  const data = await get('/backups');
+  const restore = async (b) => {
+    let passphrase = '';
+    if (b.encrypted && !data.encrypted) {
+      passphrase = await promptDialog('Encrypted backup', 'Passphrase', '', 'Continue', { type: 'password' });
+      if (passphrase === null) return;
+    }
+    if (!await confirmDialog('Restore contacts', `Make your address books match ${b.name}? Contacts that are not in the backup move to the trash, so this can be undone. Your phone picks the result up on its next sync.`, 'Restore')) return;
+    try {
+      const r = await post('/backups/restore', { name: b.name, passphrase });
+      await loadContacts();
+      dialog({
+        title: 'Restore finished',
+        body: [h('p', {}, `${r.restored} restored, ${r.unchanged} already matched, ${r.removed} moved to the trash.`),
+          r.failed.length ? h('div', { class: 'form-error' }, h('ul', {}, r.failed.map((f) => h('li', {}, f)))) : null],
+        actions: [{ label: 'Show contacts', kind: 'primary', run: () => go('#/') }],
+      });
+    } catch (e) { showError(e); }
+  };
+  const upload = h('input', {
+    type: 'file', hidden: true, accept: '.zip,.age',
+    onchange: async () => {
+      if (!upload.files[0]) return;
+      try { await api('POST', '/backups/upload', upload.files[0], { raw: true }); toast('Backup uploaded. Choose Restore to use it.'); redraw(); } catch (e) { showError(e); }
+    },
+  });
+  return [card('Backups',
+    h('p', {}, data.everyHours > 0
+      ? `A backup is made automatically every ${data.everyHours} hours; the newest ${data.keep} automatic ones are kept. `
+      : 'Automatic backups are off. ',
+    data.encrypted ? 'Backups are encrypted with the passphrase from the server settings.' : 'Backups are not encrypted (no passphrase is set on the server).'),
+    h('p', { class: 'hint' }, 'Each backup holds the whole database and every contact as a plain vCard file. Restoring here brings back your contacts; replacing the whole database is done with "davit restore" on the server.'),
+    table(['Backup', 'Made', 'Size', ''], data.backups.map((b) => [
+      h('span', {}, b.name, b.encrypted ? h('span', { class: 'chip' }, 'Encrypted') : null), when(b.created), size(b.size),
+      h('span', { class: 'row-acts' },
+        button('Restore', () => restore(b), { kind: 'text' }),
+        button('Download', () => download(`/api/backups/${encodeURIComponent(b.name)}`), { kind: 'text' }),
+        button('Delete', async () => {
+          if (!await confirmDialog('Delete backup', `Delete ${b.name}?`, 'Delete', { danger: true })) return;
+          try { await del(`/backups/${encodeURIComponent(b.name)}`); redraw(); } catch (e) { showError(e); }
+        }, { kind: 'text danger' })),
+    ]), 'No backups yet.'),
+    h('div', { class: 'card-foot' },
+      button('Back up now', async (ev) => {
+        const b = ev.currentTarget;
+        b.disabled = true;
+        try { await post('/backups'); toast('Backup made.'); } catch (e) { showError(e); }
+        redraw();
+      }, { kind: 'primary', icon: 'archive' }),
+      button('Upload a backup', () => upload.click(), { icon: 'upload' }), upload))];
+}

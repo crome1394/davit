@@ -1,0 +1,393 @@
+// The page frame (top bar, sidebar), routing, and the contact list.
+
+import { post } from './api.js';
+import {
+  h, add, clear, icon, iconButton, button, menu, showError, avatar, dialog, confirmDialog, promptDialog,
+} from './dom.js';
+import {
+  state, onChange, go, loadSession, loadContacts, chooseBook, sorted, labelCount, removeContacts, setStar,
+  labelMenu, exportContacts, moveContacts, mergeContacts, createLabel, bookPath, emptyState, saveSettings, setting,
+} from './app.js';
+import { showLogin } from './login.js';
+import { showDetail } from './detail.js';
+import { showEditor, editorIsDirty } from './edit.js';
+import { showMerge, showTrash, importDialog } from './pages.js';
+import { showSettings } from './settings.js';
+
+const root = document.getElementById('app');
+let mainEl, sideEl, searchEl;
+let route = { name: 'list' };
+let cursor = -1;        // keyboard position in the list
+let lastClicked = null; // for shift-click ranges
+
+function applyTheme() {
+  const t = localStorage.getItem('davit.theme') || 'system';
+  if (t === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+}
+applyTheme();
+window.addEventListener('davit:theme', applyTheme);
+
+function parseRoute() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  switch (parts[0]) {
+    case 'c': return parts[2] === 'edit' ? { name: 'edit', id: Number(parts[1]) } : { name: 'detail', id: Number(parts[1]) };
+    case 'new': return { name: 'edit', id: null };
+    case 'label': return { name: 'list', label: parts.slice(1).join('/') };
+    case 'starred': return { name: 'list', starred: true };
+    case 'merge': return { name: 'merge' };
+    case 'trash': return { name: 'trash' };
+    case 'settings': return { name: 'settings', tab: parts[1] || 'account' };
+    default: return { name: 'list' };
+  }
+}
+
+// ---------------------------------------------------------------- frame
+
+function frame() {
+  searchEl = h('input', {
+    type: 'search', class: 'search-input', placeholder: 'Search contacts', 'aria-label': 'Search contacts',
+    autocomplete: 'off', spellcheck: false,
+    oninput: () => {
+      state.query = searchEl.value;
+      if (route.name !== 'list') go('#/'); else renderMain();
+    },
+  });
+  const top = h('header', { class: 'topbar' },
+    iconButton('menu', 'Menu', () => document.body.classList.toggle('nav-open'), 'nav-toggle'),
+    h('a', { class: 'brand', href: '#/' }, h('img', { src: '/favicon.svg', alt: '' }), h('span', {}, 'Davit')),
+    h('div', { class: 'search' }, icon('search'), searchEl),
+    h('div', { class: 'topbar-end' },
+      iconButton('settings', 'Settings', () => go('#/settings')),
+      h('button', { class: 'account', type: 'button', title: 'Account', onclick: accountMenu },
+        avatar({ name: state.session.user.displayName || state.session.user.username }, 'small')),
+    ));
+  sideEl = h('nav', { class: 'sidebar', 'aria-label': 'Sections' });
+  mainEl = h('main', { class: 'main', tabIndex: -1 });
+  const scrim = h('div', { class: 'scrim', onclick: () => document.body.classList.remove('nav-open') });
+  add(clear(root), top, h('div', { class: 'layout' }, sideEl, scrim, mainEl));
+}
+
+function accountMenu(ev) {
+  const u = state.session.user;
+  menu(ev.currentTarget, [
+    { node: h('div', { class: 'menu-title' }, u.displayName || u.username) },
+    { label: 'Settings', icon: 'settings', run: () => go('#/settings') },
+    { label: 'Sync with a phone', icon: 'sync', run: () => go('#/settings/sync') },
+    { label: 'Keyboard shortcuts', icon: 'key', run: shortcutsDialog },
+    '-',
+    { label: 'Sign out', icon: 'logout', run: async () => { try { await post('/logout'); } catch { /* signed out anyway */ } location.reload(); } },
+  ]);
+}
+
+// A contact created while looking at a label starts with that label.
+function newContact() {
+  sessionStorage.setItem('davit.from', location.hash);
+  go('#/new');
+}
+
+function navItem(hash, iconName, label, count, active, extra) {
+  return h('a', { class: 'nav-item' + (active ? ' active' : ''), href: hash, onclick: () => document.body.classList.remove('nav-open') },
+    icon(iconName), h('span', { class: 'nav-label' }, label),
+    count !== null && count !== undefined && count !== '' ? h('span', { class: 'nav-count' }, count) : null, extra || null);
+}
+
+function renderSide() {
+  const books = state.session.books;
+  clear(sideEl);
+  add(sideEl, h('button', { class: 'create', type: 'button', onclick: newContact }, icon('plus'), 'Create contact'));
+  if (books.length > 1) {
+    add(sideEl, h('label', { class: 'book-pick' }, h('span', { class: 'sr' }, 'Address book'),
+      h('select', { onchange: (ev) => { chooseBook(Number(ev.target.value)); go('#/'); } },
+        books.map((b) => h('option', { value: b.id, selected: b.id === state.bookId }, b.name)))));
+  }
+  const isList = route.name === 'list';
+  const starred = state.contacts.filter((c) => c.starred).length;
+  add(sideEl, 
+    navItem('#/', 'user', 'Contacts', state.loaded ? state.contacts.length : '', isList && !route.label && !route.starred),
+    navItem('#/starred', 'star', 'Starred', starred || '', isList && route.starred),
+    h('div', { class: 'nav-head' }, 'Fix and manage'),
+    navItem('#/merge', 'merge', 'Merge and fix', null, route.name === 'merge'),
+    h('button', { class: 'nav-item', type: 'button', onclick: () => importDialog() }, icon('upload'), h('span', { class: 'nav-label' }, 'Import')),
+    h('button', { class: 'nav-item', type: 'button', onclick: () => exportContacts() }, icon('download'), h('span', { class: 'nav-label' }, 'Export')),
+    navItem('#/trash', 'trash', 'Trash', state.trash || '', route.name === 'trash'),
+    h('div', { class: 'nav-head' }, 'Labels', iconButton('plus', 'Create label', createLabel)),
+  );
+  for (const l of state.labels) {
+    const more = iconButton('more', `Options for ${l}`, (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      menu(ev.currentTarget, [
+        { label: 'Rename', icon: 'edit', run: () => renameLabel(l) },
+        { label: 'Export', icon: 'download', run: () => { location.href = `/api${bookPath()}/export?label=${encodeURIComponent(l)}`; } },
+        { label: 'Delete label', icon: 'trash', danger: true, run: () => deleteLabel(l) },
+      ]);
+    }, 'nav-more');
+    add(sideEl, navItem(`#/label/${encodeURIComponent(l)}`, 'label', l, labelCount(l) || '',
+      isList && route.label && route.label.toLowerCase() === l.toLowerCase(), more));
+  }
+  if (!state.labels.length) add(sideEl, h('p', { class: 'nav-hint' }, 'Labels group contacts, like "Family" or "Work".'));
+}
+
+async function renameLabel(label) {
+  const name = await promptDialog('Rename label', 'Name', label);
+  if (!name || name.trim() === label) return;
+  try {
+    const res = await post(`${bookPath()}/labels/rename`, { from: label, to: name });
+    await loadContacts();
+    if (route.label === label) go(`#/label/${encodeURIComponent(res.name)}`);
+  } catch (e) { showError(e); }
+}
+
+async function deleteLabel(label) {
+  const n = labelCount(label);
+  const ok = await confirmDialog('Delete label', `Delete the label "${label}"? ${n ? `Its ${n} contact${n === 1 ? ' stays' : 's stay'}; only the label is removed.` : ''}`, 'Delete', { danger: true });
+  if (!ok) return;
+  try {
+    await post(`${bookPath()}/labels/delete`, { name: label });
+    await loadContacts();
+    if (route.label === label) go('#/');
+  } catch (e) { showError(e); }
+}
+
+// ----------------------------------------------------------------- list
+
+function visibleContacts() {
+  let list = state.contacts;
+  if (route.label) {
+    const l = route.label.toLowerCase();
+    list = list.filter((c) => c.labels.some((x) => x.toLowerCase() === l));
+  }
+  if (route.starred) list = list.filter((c) => c.starred);
+  const words = state.query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length) {
+    list = list.filter((c) => {
+      const hay = `${c.search} ${c.labels.join(' ').toLowerCase()}`;
+      const digits = hay.replace(/[^\d]/g, '');
+      return words.every((w) => hay.includes(w) || (/^[\d+()\s-]{3,}$/.test(w) && digits.includes(w.replace(/[^\d]/g, ''))));
+    });
+  }
+  return sorted(list);
+}
+
+let shown = []; // the rows on screen, in order
+
+function row(c, index) {
+  const selected = state.selected.has(c.id);
+  const toggle = (ev) => {
+    ev.stopPropagation();
+    ev.preventDefault();
+    if (ev.shiftKey && lastClicked !== null) {
+      const a = shown.findIndex((x) => x.id === lastClicked);
+      const [lo, hi] = [Math.min(a, index), Math.max(a, index)];
+      if (a >= 0) for (let i = lo; i <= hi; i++) state.selected.add(shown[i].id);
+    } else if (selected) state.selected.delete(c.id);
+    else state.selected.add(c.id);
+    lastClicked = c.id;
+    renderMain({ keepScroll: true });
+  };
+  const job = [c.title, c.org].filter(Boolean).join(', ');
+  const el = h('div', {
+    class: 'row' + (selected ? ' selected' : ''), role: 'row', tabIndex: 0, 'data-id': c.id,
+    onclick: (ev) => { if (ev.ctrlKey || ev.metaKey || ev.shiftKey) toggle(ev); else go(`#/c/${c.id}`); },
+    onkeydown: (ev) => { if (ev.key === 'Enter') go(`#/c/${c.id}`); },
+  },
+  h('div', { class: 'cell name' },
+    h('span', { class: 'pick', onclick: toggle, title: selected ? 'Deselect' : 'Select', role: 'checkbox', 'aria-checked': String(selected) },
+      avatar(c), h('span', { class: 'tick' }, icon('check'))),
+    h('span', { class: 'name-text' }, c.name || '(No name)')),
+  h('div', { class: 'cell email' }, c.emails[0] || ''),
+  h('div', { class: 'cell phone' }, c.phones[0] || ''),
+  h('div', { class: 'cell job' }, job),
+  h('div', { class: 'cell labels' }, c.labels.slice(0, 3).map((l) => h('span', { class: 'chip' }, l)), c.labels.length > 3 ? h('span', { class: 'chip' }, `+${c.labels.length - 3}`) : null),
+  h('div', { class: 'cell acts' },
+    iconButton('star', c.starred ? 'Remove star' : 'Star', (ev) => { ev.stopPropagation(); setStar([c.id], !c.starred); }, c.starred ? 'starred' : 'unstarred'),
+    iconButton('edit', 'Edit', (ev) => { ev.stopPropagation(); go(`#/c/${c.id}/edit`); }, 'hover-only'),
+    iconButton('more', 'More', (ev) => {
+      ev.stopPropagation();
+      const b = ev.currentTarget;
+      menu(b, [
+        { label: 'Labels', icon: 'label', run: () => labelMenu(b, [c.id]) },
+        { label: 'Export', icon: 'download', run: () => exportContacts([c.id]) },
+        state.session.books.length > 1 ? { label: 'Move to…', icon: 'move', run: () => moveContacts(b, [c.id]) } : null,
+        '-',
+        { label: 'Delete', icon: 'trash', danger: true, run: () => removeContacts([c.id]) },
+      ]);
+    }, 'hover-only')),
+  );
+  return el;
+}
+
+function selectionBar(list) {
+  const ids = [...state.selected];
+  const all = list.length && list.every((c) => state.selected.has(c.id));
+  return h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'Selected contacts' },
+    iconButton('x', 'Clear selection', () => { state.selected.clear(); renderMain({ keepScroll: true }); }),
+    h('strong', {}, `${ids.length} selected`),
+    button(all ? 'Select none' : 'Select all', () => {
+      if (all) state.selected.clear(); else list.forEach((c) => state.selected.add(c.id));
+      renderMain({ keepScroll: true });
+    }, { kind: 'text' }),
+    h('span', { class: 'grow' }),
+    iconButton('label', 'Labels', (ev) => labelMenu(ev.currentTarget, ids)),
+    ids.length > 1 ? iconButton('merge', 'Merge', () => mergeContacts(ids, (id) => go(`#/c/${id}`))) : null,
+    iconButton('star', 'Star', () => setStar(ids, true)),
+    iconButton('download', 'Export', () => exportContacts(ids)),
+    state.session.books.length > 1 ? iconButton('move', 'Move to another address book', (ev) => moveContacts(ev.currentTarget, ids)) : null,
+    iconButton('trash', 'Delete', () => removeContacts(ids)),
+  );
+}
+
+function renderList() {
+  const list = visibleContacts();
+  const title = route.label ? route.label : route.starred ? 'Starred' : 'Contacts';
+  document.title = `${title} · Davit`;
+  const head = state.selected.size
+    ? selectionBar(list)
+    : h('div', { class: 'list-head' },
+      h('h1', {}, title, h('span', { class: 'count' }, state.loaded ? ` (${list.length})` : '')),
+      h('span', { class: 'grow' }),
+      iconButton('more', 'List options', (ev) => menu(ev.currentTarget, [
+        { node: h('div', { class: 'menu-title' }, 'Sort by') },
+        { label: 'First name', checked: setting('sort', 'given') === 'given', run: () => saveSettings({ sort: 'given' }) },
+        { label: 'Last name', checked: setting('sort', 'given') === 'family', run: () => saveSettings({ sort: 'family' }) },
+        '-',
+        { label: 'Export these contacts', icon: 'download', run: () => exportContacts(route.label || route.starred || state.query ? list.map((c) => c.id) : null) },
+        { label: 'Refresh', icon: 'sync', run: () => loadContacts() },
+      ])));
+  const body = h('div', { class: 'list', role: 'table', 'aria-label': title });
+  if (!state.loaded) {
+    add(body, h('p', { class: 'loading' }, 'Loading…'));
+  } else if (!list.length) {
+    if (state.query) add(body, emptyState('search', 'No matches', `Nothing matches "${state.query}".`));
+    else if (route.label) add(body, emptyState('label', 'No contacts with this label', 'Select contacts in the list and use the label button to add them.'));
+    else if (route.starred) add(body, emptyState('star', 'No starred contacts', 'Star the people you reach for most; they are listed first.'));
+    else add(body, emptyState('users', 'No contacts yet', 'Create your first contact, import a vCard file, or connect a phone and let it sync.',
+      h('div', { class: 'empty-actions' }, button('Create contact', () => go('#/new'), { kind: 'primary', icon: 'plus' }),
+        button('Import', () => importDialog(), { icon: 'upload' }), button('Connect a phone', () => go('#/settings/sync'), { icon: 'sync' }))));
+  } else {
+    add(body, h('div', { class: 'row cols', role: 'row' },
+      h('div', { class: 'cell name' }, 'Name'), h('div', { class: 'cell email' }, 'Email'), h('div', { class: 'cell phone' }, 'Phone'),
+      h('div', { class: 'cell job' }, 'Job title and company'), h('div', { class: 'cell labels' }, 'Labels'), h('div', { class: 'cell acts' })));
+    // Starred contacts lead the full list, as a section of their own.
+    const split = !state.query && !route.label && !route.starred;
+    const stars = split ? list.filter((c) => c.starred) : [];
+    shown = split ? [...stars, ...list] : list;
+    let i = 0;
+    if (stars.length) {
+      add(body, h('div', { class: 'section' }, `Starred (${stars.length})`));
+      for (const c of stars) add(body, row(c, i++));
+      add(body, h('div', { class: 'section' }, `Contacts (${list.length})`));
+    }
+    let letter = '';
+    const key = setting('sort', 'given') === 'family' ? 'sortFamily' : 'sortGiven';
+    for (const c of list) {
+      const first = ([...(c[key] || '')][0] || '#').toUpperCase();
+      const l = /\p{L}/u.test(first) ? first : '#';
+      const r = row(c, i++);
+      if (l !== letter && list.length > 12) { letter = l; r.dataset.letter = l; r.classList.add('lettered'); }
+      add(body, r);
+    }
+  }
+  return [head, body];
+}
+
+// --------------------------------------------------------------- routing
+
+function renderMain({ keepScroll = false } = {}) {
+  const scroll = mainEl.scrollTop;
+  if (route.name !== 'list') return;
+  clear(mainEl);
+  mainEl.className = 'main list-view';
+  add(mainEl, renderList());
+  if (keepScroll) mainEl.scrollTop = scroll;
+}
+
+async function onRoute() {
+  const next = parseRoute();
+  if (route.name === 'edit' && editorIsDirty() && !(next.name === 'edit' && next.id === route.id)) {
+    const leave = await confirmDialog('Discard changes?', 'This contact has changes that are not saved.', 'Discard', { danger: true });
+    if (!leave) {
+      history.replaceState(null, '', route.id ? `#/c/${route.id}/edit` : '#/new');
+      return;
+    }
+  }
+  route = next;
+  cursor = -1;
+  document.body.classList.remove('nav-open');
+  renderSide();
+  mainEl.className = 'main';
+  if (route.name !== 'list') { state.selected.clear(); }
+  switch (route.name) {
+    case 'detail': await showDetail(mainEl, route.id); break;
+    case 'edit': await showEditor(mainEl, route.id); break;
+    case 'merge': await showMerge(mainEl); break;
+    case 'trash': await showTrash(mainEl); break;
+    case 'settings': await showSettings(mainEl, route.tab); break;
+    default: renderMain(); mainEl.scrollTop = 0;
+  }
+}
+
+function shortcutsDialog() {
+  const keys = [['/', 'Search'], ['c', 'Create contact'], ['j / k', 'Next / previous contact'], ['Enter', 'Open contact'],
+    ['x', 'Select contact'], ['s', 'Star contact'], ['e', 'Edit contact'], ['#', 'Delete'], ['Esc', 'Back, or clear selection'], ['?', 'This list']];
+  dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, keys.map(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)])), actions: [{ label: 'Close' }] });
+}
+
+function moveCursor(delta) {
+  const rows = [...mainEl.querySelectorAll('.row[data-id]')];
+  if (!rows.length) return;
+  cursor = Math.max(0, Math.min(rows.length - 1, cursor + delta));
+  rows[cursor].focus();
+  rows[cursor].scrollIntoView({ block: 'nearest' });
+}
+
+function onKey(ev) {
+  const t = ev.target;
+  const typing = t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || document.querySelector('dialog[open]')) return;
+  if (ev.key === 'Escape') {
+    if (typing && t === searchEl) { searchEl.value = ''; state.query = ''; searchEl.blur(); renderMain(); return; }
+    if (typing) return;
+    if (state.selected.size) { state.selected.clear(); renderMain({ keepScroll: true }); } else if (route.name !== 'list' && route.name !== 'edit') history.back();
+    return;
+  }
+  if (typing) return;
+  const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.row[data-id]') : null;
+  const id = focused ? Number(focused.dataset.id) : route.name === 'detail' ? route.id : null;
+  switch (ev.key) {
+    case '/': ev.preventDefault(); searchEl.focus(); searchEl.select(); break;
+    case 'c': newContact(); break;
+    case '?': shortcutsDialog(); break;
+    case 'j': if (route.name === 'list') moveCursor(1); break;
+    case 'k': if (route.name === 'list') moveCursor(-1); break;
+    case 'x': if (focused) { if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id); const at = cursor; renderMain({ keepScroll: true }); cursor = at; moveCursor(0); } break;
+    case 's': if (id) { const c = state.contacts.find((x) => x.id === id); if (c) setStar([id], !c.starred); } break;
+    case 'e': if (id) go(`#/c/${id}/edit`); break;
+    case '#': if (state.selected.size) removeContacts([...state.selected]); else if (id) removeContacts([id], () => { if (route.name === 'detail') go('#/'); }); break;
+    default:
+  }
+}
+
+async function start() {
+  try {
+    await loadSession();
+  } catch (e) {
+    if (e.status === 401) return showLogin(root, start);
+    add(clear(root), emptyState('x', 'Davit cannot start', e.message, button('Try again', () => location.reload(), { kind: 'primary' })));
+    return;
+  }
+  frame();
+  onChange(() => { renderSide(); renderMain({ keepScroll: true }); });
+  window.addEventListener('hashchange', onRoute);
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('davit:signed-out', () => location.reload());
+  // Changes made on a phone appear without a manual refresh.
+  const refresh = () => { if (!document.hidden) loadContacts({ quiet: true }); };
+  setInterval(refresh, 45000);
+  window.addEventListener('focus', refresh);
+  await onRoute();
+  await loadContacts();
+}
+
+start();
