@@ -6,6 +6,7 @@
 //! can neither define entities nor make the server read anything.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -45,23 +46,34 @@ impl Element {
 
 type Scope = HashMap<String, String>;
 
-fn open(start: &BytesStart, scopes: &mut Vec<Scope>) -> Result<Element, String> {
-    let mut scope = scopes.last().cloned().unwrap_or_default();
+fn open(start: &BytesStart, scopes: &mut Vec<Rc<Scope>>) -> Result<Element, String> {
+    let mut declared: Vec<(String, String)> = Vec::new();
     let mut attrs = Vec::new();
     for attr in start.attributes() {
         let attr = attr.map_err(|e| format!("bad attribute: {e}"))?;
         let key = attr.key.0.to_string();
         let value = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0).map_err(|e| format!("bad attribute value: {e}"))?.into_owned();
         if key == "xmlns" {
-            scope.insert(String::new(), value);
+            declared.push((String::new(), value));
         } else if let Some(prefix) = key.strip_prefix("xmlns:") {
-            scope.insert(prefix.to_string(), value);
+            declared.push((prefix.to_string(), value));
         } else {
             // Attribute prefixes are dropped: DAV attributes have none.
             let local = key.rsplit(':').next().unwrap_or(&key).to_string();
             attrs.push((local, value));
         }
     }
+    // An element that declares nothing shares its parent's namespaces; only
+    // one that does gets a copy. (Copying for every element made a request
+    // with many declarations and many elements quadratic.)
+    let scope = match scopes.last() {
+        Some(parent) if declared.is_empty() => Rc::clone(parent),
+        parent => {
+            let mut scope = parent.map(|p| Scope::clone(p)).unwrap_or_default();
+            scope.extend(declared);
+            Rc::new(scope)
+        }
+    };
     let full = start.name().0;
     let (prefix, local) = full.split_once(':').unwrap_or(("", full));
     let ns = scope.get(prefix).cloned().unwrap_or_default();
@@ -90,7 +102,7 @@ fn entity(name: &str) -> Result<char, String> {
 pub fn parse(body: &str) -> Result<Element, String> {
     let mut reader = Reader::from_str(body);
     let mut stack: Vec<Element> = Vec::new();
-    let mut scopes: Vec<Scope> = Vec::new();
+    let mut scopes: Vec<Rc<Scope>> = Vec::new();
     let mut root = None;
     loop {
         match reader.read_event().map_err(|e| format!("not well-formed XML: {e}"))? {
@@ -207,6 +219,16 @@ mod tests {
         assert!(prop.child(DAV, "getetag").is_some());
         assert!(prop.child(CARD, "address-data").is_some());
         assert!(prop.child(CS, "getctag").is_some());
+    }
+
+    #[test]
+    fn namespaces_follow_scope() {
+        let root = parse(r#"<a xmlns="DAV:"><b xmlns="urn:x"><c/></b><d/><p:e xmlns:p="urn:y"><p:f/><g/></p:e></a>"#).unwrap();
+        let b = &root.children[0];
+        assert!(b.is("urn:x", "b") && b.children[0].is("urn:x", "c"), "inherited from the parent");
+        assert!(root.children[1].is(DAV, "d"), "and not leaked to a sibling");
+        let e = &root.children[2];
+        assert!(e.is("urn:y", "e") && e.children[0].is("urn:y", "f") && e.children[1].is(DAV, "g"));
     }
 
     #[test]
