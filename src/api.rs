@@ -155,6 +155,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/books/{b}/photo-links", get(photo_links))
         .route("/books/{b}/photo-links/fetch", post(fetch_photo_links))
         .route("/books/{b}/vcard4", get(vcard4_count).post(vcard4_convert))
+        .route("/books/{b}/junk", get(junk_count).post(junk_clean))
         .route("/books/{b}/import", post(import))
         .route("/books/{b}/export", get(export))
         .route("/books/{b}/trash", get(trash))
@@ -807,6 +808,48 @@ async fn vcard4_convert(AxState(state): AxState<State>, auth: Auth, Path(b): Pat
     })?;
     auth.audit(&conn, "converted-to-vcard-3", &format!("{converted} contacts"));
     ok(json!({ "converted": converted }))
+}
+
+// ------------------------------------------------- invisible characters
+
+/// The cards in `book` that hold junk characters, already cleaned.
+fn junk_cards(conn: &Connection, book: &db::Book) -> anyhow::Result<Vec<(db::Card, vcard::VCard)>> {
+    Ok(db::cards(conn, book.id)?
+        .into_iter()
+        // Cheap test first: most cards have none and need not be parsed.
+        .filter(|c| c.vcard.contains(vcard::is_junk))
+        .filter_map(|c| {
+            let mut parsed = vcard::parse_one(&c.vcard).ok()?;
+            (vcard::strip_junk(&mut parsed) > 0).then_some((c, parsed))
+        })
+        .collect())
+}
+
+async fn junk_count(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>) -> R {
+    let conn = state.db.lock();
+    let book = book_of(&conn, &auth, b)?;
+    let cards = junk_cards(&conn, &book)?;
+    let names: Vec<&str> = cards.iter().take(8).map(|(c, _)| c.name.as_str()).collect();
+    ok(json!({ "count": cards.len(), "names": names }))
+}
+
+/// Takes invisible junk characters out of the book's contacts, at the
+/// owner's request. The earlier version of each stays in its history.
+async fn junk_clean(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>) -> R {
+    let conn = state.db.lock();
+    let book = book_of(&conn, &auth, b)?;
+    let cards = junk_cards(&conn, &book)?;
+    let cleaned = db::atomic(&conn, || -> anyhow::Result<usize> {
+        for (card, parsed) in &cards {
+            let mut parsed = parsed.clone();
+            contact::touch_rev(&mut parsed);
+            db::put_card(&conn, book.id, &card.href, &parsed.to_text(), "web: cleaned invisible characters")
+                .map_err(|e| anyhow::anyhow!("{}: {e}", card.name))?;
+        }
+        Ok(cards.len())
+    })?;
+    auth.audit(&conn, "invisible-characters-cleaned", &format!("{cleaned} contacts"));
+    ok(json!({ "cleaned": cleaned }))
 }
 
 // ------------------------------------------------------ export and share

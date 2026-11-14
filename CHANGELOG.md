@@ -26,6 +26,9 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Merge and fix** finds contacts with invisible junk characters (control
+  codes, stray zero-width spaces) and cleans them on request.
+
 - Sync protocol: `GET` answers "not modified" to a client that already has
   the version, `sync-collection` honours a client's `limit` and continues
   from where it stopped, a cut-short query says so, and `COPY` / `MOVE`

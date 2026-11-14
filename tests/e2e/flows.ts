@@ -210,10 +210,11 @@ const linked = await p.evaluate(async () => {
     (await fetch(`/api${path}`, { ...init, headers: { "X-Davit": "1" } })).json();
   const book = (await get("/session")).books[0].id;
   const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Yan Linked\r\nPHOTO:https://192.0.2.1/p.jpg\r\nEND:VCARD\r\n" +
-    "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Xia Newformat\r\nBDAY:--0102\r\nEND:VCARD\r\n";
+    "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Xia Newformat\r\nBDAY:--0102\r\nEND:VCARD\r\n" +
+    "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Wes\u0007 Junk\u200b\r\nEND:VCARD\r\n";
   return (await get(`/books/${book}/import`, { method: "POST", body: card })).created;
 });
-check("cards with a linked photo and in the newer format imported", linked === 2, String(linked));
+check("cards with a linked photo, in the newer format and with junk imported", linked === 3, String(linked));
 await p.goto(`${BASE}/#/merge`);
 await p.waitForSelector(".fix-photos");
 check("linked photos are offered for download", (await text(".fix-photos")).includes("1 contact has a photo that is only a web link"));
@@ -279,6 +280,23 @@ await p.waitForSelector(".gauge");
 check("gauges show limits", (await p.$$(".gauge")).length >= 2 && (await text(".gauge")).includes("%"));
 check("libraries are listed", (await text(".settings-body")).includes("axum"));
 await shot("server");
+
+// ---- invisible junk characters are found and cleaned with the button
+await p.goto(`${BASE}/#/merge`);
+await p.waitForSelector(".fix-photos");
+const clean = await p.evaluateHandle(() =>
+  [...document.querySelectorAll(".fix-photos")].find((x) => x.textContent!.includes("invisible junk"))?.querySelector(".btn"));
+check("junk characters are offered for cleaning", !!clean.asElement());
+await clean.asElement()!.click();
+await sleep(1200);
+check("cleaned, and no longer offered", (await text("#toasts")).includes("1 contact cleaned") && !(await text(".main")).includes("invisible junk"), await text("#toasts"));
+await p.goto(`${BASE}/#/`);
+await p.waitForSelector(".row[data-id]");
+await p.type(".search-input", "wes junk");
+await sleep(300);
+check("the cleaned contact is found by its name", (await p.$$(".row[data-id]")).length === 1);
+await p.click(".search-input", { clickCount: 3 });
+await p.keyboard.press("Backspace");
 
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });

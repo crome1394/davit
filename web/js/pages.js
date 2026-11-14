@@ -13,12 +13,13 @@ export async function showMerge(main) {
   document.title = 'Merge and fix · Davit';
   main.className = 'main page';
   add(clear(main), h('p', { class: 'loading' }, 'Looking for duplicates…'));
-  let groups, linked, newFormat;
+  let groups, linked, newFormat, junk;
   try {
     if (!state.loaded) await loadContacts();
     groups = (await get(`${bookPath()}/duplicates`)).groups;
     linked = (await get(`${bookPath()}/photo-links`)).count;
     newFormat = (await get(`${bookPath()}/vcard4`)).count;
+    junk = await get(`${bookPath()}/junk`);
   } catch (e) { return showError(e); }
   const dismissed = new Set(JSON.parse(localStorage.getItem(dismissedKey()) || '[]'));
   groups = groups.filter((g) => !dismissed.has(groupKey(g)));
@@ -35,6 +36,7 @@ export async function showMerge(main) {
   add(clear(main), head);
   if (linked) add(main, photoLinksCard(linked, again));
   if (newFormat) add(main, formatCard(newFormat, again));
+  if (junk.count) add(main, junkCard(junk, again));
   if (!groups.length) {
     add(main, emptyState('check', 'No duplicates found', 'Contacts with the same name, or with similar names and a shared email address or phone number, are listed here so you can merge them.'));
     return;
@@ -104,6 +106,26 @@ function formatCard(count, again) {
   return h('section', { class: 'card fix-photos' },
     h('div', {}, h('strong', {}, `${count} contact${count === 1 ? ' is' : 's are'} stored in the newer vCard 4.0 format`),
       h('p', {}, 'Apple devices only read the older 3.0 format, which every other app reads too. Converting changes how a few details are written (photo, dates), not the details themselves, and each contact\'s History keeps the version from before. Phones pick up the change on their next sync.')),
+    start);
+}
+
+// Contacts holding characters that show nothing: control codes from old
+// software, stray zero-width spaces. They can make search miss a contact
+// or an app show a box where nothing should be.
+function junkCard(junk, again) {
+  const start = button('Clean up', async () => {
+    start.disabled = true;
+    try {
+      const r = await post(`${bookPath()}/junk`, {});
+      toast(`${r.cleaned} contact${r.cleaned === 1 ? '' : 's'} cleaned.`);
+    } catch (e) { showError(e); }
+    again();
+  }, { kind: 'primary', icon: 'check' });
+  const more = junk.count - junk.names.length;
+  return h('section', { class: 'card fix-photos' },
+    h('div', {}, h('strong', {}, `${junk.count} contact${junk.count === 1 ? ' has' : 's have'} invisible junk characters`),
+      h('p', {}, 'Control codes and zero-width spaces, usually left by old software or a copy-and-paste. They show nothing but can stop a search finding the contact. Cleaning up changes nothing you can see; each contact\'s History keeps the version from before.'),
+      h('p', {}, `In: ${junk.names.map((n) => n || '(No name)').join(', ')}${more > 0 ? ` and ${more} more` : ''}.`)),
     start);
 }
 

@@ -664,6 +664,39 @@ pub fn downgrade_to_30(card: &mut VCard) -> bool {
     true
 }
 
+/// Characters that show nothing and mean nothing in a contact: control
+/// codes left by old software or a bad copy-and-paste, stray byte-order
+/// marks and zero-width spaces. Tabs and line breaks are not junk, and
+/// neither are the joiners that emoji and some scripts are built with.
+pub fn is_junk(c: char) -> bool {
+    match c {
+        '\t' | '\n' | '\r' => false,
+        '\u{200B}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}' => true,
+        c => c.is_control(),
+    }
+}
+
+/// Takes junk characters out of every value and parameter. Lines without
+/// any keep their bytes. Returns how many properties were cleaned.
+pub fn strip_junk(card: &mut VCard) -> usize {
+    let mut cleaned = 0;
+    for p in &mut card.props {
+        let dirty = p.value.contains(is_junk) || p.params.iter().any(|x| x.values.iter().any(|v| v.contains(is_junk)));
+        if !dirty {
+            continue;
+        }
+        p.value.retain(|c| !is_junk(c));
+        for x in &mut p.params {
+            for v in &mut x.values {
+                v.retain(|c| !is_junk(c));
+            }
+        }
+        p.raw = None;
+        cleaned += 1;
+    }
+    cleaned
+}
+
 fn decode_qp(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -773,6 +806,19 @@ mod tests {
         let mut old = parse_one(&out).unwrap();
         assert!(!downgrade_to_30(&mut old));
         assert_eq!(old.to_text(), out);
+    }
+
+    #[test]
+    fn strips_junk_and_nothing_else() {
+        let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u1\r\nFN:Ada\u{7} Love\u{200B}lace\r\nNOTE:Tab\there\\nfamily \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\r\n\
+            TEL;TYPE=\"ce\u{1}ll\":+1 555 0100\u{FEFF}\r\nX-KEEP;A=b:untouched  line\r\nEND:VCARD\r\n";
+        let mut card = parse_one(text).unwrap();
+        assert_eq!(strip_junk(&mut card), 2);
+        let out = card.to_text();
+        assert!(out.contains("\r\nFN:Ada Lovelace\r\n") && out.contains("\r\nTEL;TYPE=cell:+1 555 0100\r\n"), "{out}");
+        // The emoji's joiners and the tab stay, and so does every clean line.
+        assert!(out.contains("NOTE:Tab\there\\nfamily \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\r\n") && out.contains("X-KEEP;A=b:untouched  line\r\n"));
+        assert_eq!(strip_junk(&mut card), 0);
     }
 
     #[test]

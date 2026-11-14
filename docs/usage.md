@@ -52,6 +52,10 @@ gone if the link dies. Downloading stores each picture inside its contact;
 phones receive the change on their next sync. A link that cannot be
 fetched is listed with the reason.
 
+It offers **Clean up** when contacts hold invisible junk characters
+(control codes from old software, stray zero-width spaces), which show
+nothing but can stop a search finding a contact.
+
 It also offers **Convert** when contacts are stored in the newer vCard
 4.0 format, which Apple devices cannot read. Only the way a few details
 are written changes (photo, dates); History keeps the version before.
