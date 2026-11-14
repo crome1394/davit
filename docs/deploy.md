@@ -102,7 +102,8 @@ service reads it, and so do `davit …` commands typed in a shell.
 | `DAVIT_BACKUP_KEEP` | `14` | Automatic backups kept |
 | `DAVIT_TRASH_DAYS` | `30` | Days in the trash; `0` = forever |
 | `DAVIT_SESSION_DAYS` | `30` | Idle days before a browser is signed out |
-| `DAVIT_MAX_UPLOAD_MB` | `64` | Largest request |
+| `DAVIT_MAX_UPLOAD_MB` | `64` | Largest import, photo or backup upload in the web interface |
+| `DAVIT_MAX_CARD_MB` | `10` | Largest single contact a sync client may upload |
 | `RUST_LOG` | `info` | Log detail |
 
 ## Upgrading

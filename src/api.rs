@@ -136,7 +136,8 @@ async fn csrf(req: Request, next: Next) -> Response {
 pub fn routes(state: State) -> Router<State> {
     Router::new()
         .route("/health", get(health))
-        .route("/login", post(login))
+        // The one request with a body that is read before sign-in.
+        .route("/login", post(login).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
         .route("/logout", post(logout))
         .route("/session", get(session))
         .route("/books", post(create_book))

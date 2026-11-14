@@ -69,6 +69,8 @@ pub struct Config {
     pub session_days: i64,
     pub trash_days: i64,
     pub max_upload: usize,
+    /// Largest single contact a sync client may upload.
+    pub max_card: usize,
     /// Hours between automatic backups; 0 turns them off.
     pub backup_every_hours: i64,
     pub backup_keep: usize,
@@ -108,6 +110,7 @@ impl Config {
             session_days: number("DAVIT_SESSION_DAYS", 30)?,
             trash_days: number("DAVIT_TRASH_DAYS", 30)?,
             max_upload: number::<usize>("DAVIT_MAX_UPLOAD_MB", 64)? * 1024 * 1024,
+            max_card: number::<usize>("DAVIT_MAX_CARD_MB", 10)? * 1024 * 1024,
             backup_every_hours: number("DAVIT_BACKUP_EVERY_HOURS", 24)?,
             backup_keep: number("DAVIT_BACKUP_KEEP", 14)?,
             backup_passphrase: var("DAVIT_BACKUP_PASSPHRASE"),
@@ -137,6 +140,7 @@ impl Config {
             session_days: 30,
             trash_days: 30,
             max_upload: 64 * 1024 * 1024,
+            max_card: 10 * 1024 * 1024,
             backup_every_hours: 0,
             backup_keep: 3,
             backup_passphrase: None,

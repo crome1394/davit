@@ -14,8 +14,7 @@
 //! after a `PUT` stays valid and nothing is reformatted on the way through.
 
 use axum::Extension;
-use axum::body::Bytes;
-use axum::extract::State as AxState;
+use axum::extract::{Request, State as AxState};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
@@ -161,7 +160,7 @@ fn prop(state: &State, user: &db::User, res: &Res, ns: &str, name: &str) -> Opti
              <C:address-data-type content-type=\"text/vcard\" version=\"4.0\"/>"
                 .into()
         }
-        (CARD, "max-resource-size", Res::Book(_)) => state.cfg.max_upload.to_string(),
+        (CARD, "max-resource-size", Res::Book(_)) => state.cfg.max_card.to_string(),
         (CS, "getctag", Res::Book(b)) => format!("davit-{}-{}", state.sync_epoch, b.rev),
         (DAV, "sync-token", Res::Book(b)) => sync_token(state, b),
         (DAV, "supported-report-set", Res::Book(_)) => REPORTS.into(),
@@ -348,19 +347,28 @@ fn authenticate(state: &State, headers: &HeaderMap, client: &Client) -> Result<d
 
 // ------------------------------------------------------------- handler
 
-pub async fn handle(
-    AxState(state): AxState<State>,
-    Extension(client): Extension<Client>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let mut res = if method == Method::OPTIONS {
+/// The most XML a request may carry: far more than any real `PROPFIND` or
+/// `REPORT`, far less than it takes to hurt.
+const MAX_XML: usize = 1024 * 1024;
+
+pub async fn handle(AxState(state): AxState<State>, Extension(client): Extension<Client>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let mut res = if parts.method == Method::OPTIONS {
         StatusCode::OK.into_response()
     } else {
-        match authenticate(&state, &headers, &client) {
-            Ok(user) => dispatch(&state, &user, &client, &method, uri.path(), &headers, &body),
+        // Sign-in comes first: nothing of the body is read, let alone kept
+        // in memory, for a client that has not proved who it is.
+        match authenticate(&state, &parts.headers, &client) {
+            Ok(user) => {
+                let limit = if parts.method == Method::PUT { state.cfg.max_card } else { MAX_XML };
+                match axum::body::to_bytes(body, limit).await {
+                    Ok(body) => dispatch(&state, &user, &client, &parts.method, parts.uri.path(), &parts.headers, &body),
+                    Err(_) if parts.method == Method::PUT => {
+                        precondition(StatusCode::PAYLOAD_TOO_LARGE, "<C:max-resource-size/>")
+                    }
+                    Err(_) => plain(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large"),
+                }
+            }
             Err(res) => res,
         }
     };
@@ -377,7 +385,7 @@ fn dispatch(
     method: &Method,
     path: &str,
     headers: &HeaderMap,
-    body: &Bytes,
+    body: &[u8],
 ) -> Response {
     let target = target(path);
     // Each account sees only its own part of the tree.

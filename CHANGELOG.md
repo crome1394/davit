@@ -6,6 +6,13 @@ All notable changes to Davit. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Sync requests are signed in before any of their body is read, and bodies
+  are capped: 1 MB of XML, `DAVIT_MAX_CARD_MB` (10) per contact, 16 KB for
+  the sign-in form. Before, anyone who could reach the port could make the
+  server hold 64 MB per connection.
+
 ### Added
 
 - **Download linked photos** (Merge and fix): photos that an import left as

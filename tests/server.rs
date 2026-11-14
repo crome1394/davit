@@ -371,3 +371,22 @@ async fn linked_photos_are_counted_and_never_fetched_from_inside() {
     assert_eq!(r["failed"][0]["name"], json!("Linked Photo"), "{r}");
     assert_eq!(s.api("GET", &links, &cookie, Value::Null).await.json()["count"], json!(1));
 }
+
+#[tokio::test]
+async fn bodies_are_not_read_before_sign_in_and_are_capped_after() {
+    let s = server();
+    let big = "x".repeat(2 * 1024 * 1024);
+    // No password: refused without the body mattering.
+    let req = Request::builder().method("PROPFIND").uri(BOOK).body(Body::from(big.clone())).unwrap();
+    assert_eq!(s.send(req).await.status, StatusCode::UNAUTHORIZED);
+    // Signed in: XML over the cap is refused, as is a contact over its own cap.
+    assert_eq!(s.dav("PROPFIND", BOOK, &[("Depth", "0")], &big).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let huge = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:big\r\nFN:Big\r\nNOTE:{}\r\nEND:VCARD\r\n", "x".repeat(11 * 1024 * 1024));
+    let r = s.dav("PUT", &format!("{BOOK}big.vcf"), &[], &huge).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(r.body.contains("max-resource-size"), "{}", r.body);
+    // The sign-in form takes a small body only.
+    let r = s.api("POST", "/api/login", "", json!({ "username": "ada", "password": "x".repeat(40_000) })).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
