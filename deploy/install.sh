@@ -22,17 +22,22 @@ if [[ ! -f /etc/davit.env ]]; then
   install -m 640 -o root -g davit "$HERE/davit.env.example" /etc/davit.env
 fi
 
+# The new binary is staged beside the installed one first: the service user
+# can run it there (it cannot reach, say, root's home folder).
+install -m 755 "$BIN" /usr/local/bin/davit.new
+
 # Before an upgrade, back up with the NEW binary (it reads the database
 # without changing it). Safe while the old version is still running.
 if [[ -f /var/lib/davit/davit.db ]]; then
   echo "Backing up before the upgrade..."
-  runuser -u davit -- "$(realpath "$BIN")" backup || {
+  runuser -u davit -- /usr/local/bin/davit.new backup || {
+    rm -f /usr/local/bin/davit.new
     echo "The pre-upgrade backup failed; not upgrading." >&2
     exit 1
   }
 fi
 
-install -m 755 "$BIN" /usr/local/bin/davit
+mv -f /usr/local/bin/davit.new /usr/local/bin/davit
 install -m 644 "$HERE/davit.service" /etc/systemd/system/davit.service
 systemctl daemon-reload
 systemctl enable davit >/dev/null
