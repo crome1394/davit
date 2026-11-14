@@ -1,0 +1,206 @@
+// Browser test of the main flows against a throwaway server with the demo
+// data loaded (see run.sh). Prints one line per check.
+import puppeteer from "npm:puppeteer-core@23.11.1";
+
+const OUT = Deno.args[0];
+const BASE = Deno.env.get("DAVIT_URL") ?? "http://127.0.0.1:3941";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+const check = (name: string, ok: boolean, extra = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${name} ${ok ? "" : extra}`);
+  if (!ok) failed++;
+};
+
+const browser = await puppeteer.launch({
+  executablePath: Deno.env.get("CHROME") ?? "/usr/bin/google-chrome-stable",
+  headless: true,
+  args: ["--no-sandbox"],
+});
+const p = await browser.newPage();
+p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
+p.on("console", (m) => {
+  const t = m.text();
+  // The first /api/session before sign-in answers 401 by design.
+  if ((m.type() === "error" || m.type() === "warning") && !t.includes("401")) { console.log("CONSOLE:", t); failed++; }
+});
+const text = (sel: string) => p.$eval(sel, (e) => e.textContent || "");
+const clickText = async (sel: string, t: string) => {
+  const ok = await p.evaluate((sel, t) => {
+    const el = [...document.querySelectorAll(sel)].find((x) => x.textContent!.trim().includes(t)) as HTMLElement | undefined;
+    if (el) el.click();
+    return !!el;
+  }, sel, t);
+  if (!ok) { console.log("FAIL no element", sel, t); failed++; }
+  await sleep(350);
+};
+const shot = (name: string) => p.screenshot({ path: `${OUT}/${name}.png` });
+
+await p.setViewport({ width: 1360, height: 900 });
+await p.goto(BASE, { waitUntil: "load" });
+await p.waitForSelector(".login-card");
+await p.type("input[name=username]", "demo");
+await p.type("input[name=password]", "wrong-password-xx");
+await p.keyboard.press("Enter");
+await sleep(700);
+check("wrong password shows an error", await p.$eval(".form-error", (e) => !(e as HTMLElement).hidden && e.textContent!.includes("Wrong")));
+await p.click("input[name=password]", { clickCount: 3 });
+await p.type("input[name=password]", "demo-password-123");
+await p.keyboard.press("Enter");
+await p.waitForSelector(".row[data-id]");
+await sleep(300);
+
+// ---- create a contact: photo, custom phone label, birthday without a year
+await p.keyboard.press("c");
+await p.waitForSelector(".editor");
+await p.type('input[placeholder="First name"]', "Zed");
+await p.type('input[placeholder="Last name"]', "O'Test <b>");
+await p.type('input[placeholder="Company"]', "Acme & Sons");
+await p.type(".editor input[type=email]", "zed@example.com");
+await p.type(".editor input[type=tel]", "+1 555 0200");
+await clickText(".editor .btn", "Add birthday or date");
+await p.select(".date-parts select", "2");
+await p.type('.date-parts input[aria-label="Day"]', "29");
+await clickText(".editor .btn", "Add phone");
+const selects = await p.$$(".editor select.type");
+await selects[2].select("custom");
+await sleep(100);
+await p.type(".editor input.custom-label:not([hidden])", "Boat");
+const tels = await p.$$(".editor input[type=tel]");
+await tels[1].type("555 0201");
+await p.type(".editor textarea", "Line 1\nLine 2");
+const png = await p.evaluate(() => {
+  const c = document.createElement("canvas");
+  c.width = 900; c.height = 600;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#c33"; g.fillRect(0, 0, 900, 600);
+  g.fillStyle = "#fff"; g.fillRect(300, 150, 300, 300);
+  return c.toDataURL("image/png").split(",")[1];
+});
+await Deno.writeFile(`${OUT}/photo.png`, Uint8Array.from(atob(png), (c) => c.charCodeAt(0)));
+const fileInput = await p.$(".photo-edit input[type=file]");
+await fileInput!.uploadFile(`${OUT}/photo.png`);
+await sleep(600);
+await shot("new-contact");
+await clickText(".detail-head .btn", "Save");
+await p.waitForSelector(".hero");
+await sleep(600);
+check("name is shown as text, not markup", (await text(".hero h1")) === "Zed O'Test <b>");
+check("photo is cropped square and shown", await p.$eval(".hero .avatar img", (i) => (i as HTMLImageElement).naturalWidth === 600));
+const details = await text(".card");
+check("birthday without a year", details.includes("February 29") && !details.includes("1604"), details);
+check("custom phone label", details.includes("Boat"), details);
+check("notes keep their lines", (await text(".notes")) === "Line 1\nLine 2");
+
+// ---- labels, edit, history, QR
+await clickText(".chip.add", "Add label");
+await clickText(".menu-item", "Family");
+check("label added from the contact page", (await text(".hero .chips")).includes("Family"));
+await clickText(".detail-head .btn", "Edit");
+await p.waitForSelector(".editor");
+await p.type('input[placeholder="Job title"]', "Tester");
+await p.keyboard.down("Control"); await p.keyboard.press("s"); await p.keyboard.up("Control");
+await p.waitForSelector(".hero");
+await sleep(500);
+check("edit saved and photo kept", (await text(".hero")).includes("Tester") && !!(await p.$(".hero .avatar img")));
+await p.click('.detail-head .icon-btn[title="More"]');
+await sleep(200);
+await clickText(".menu-item", "History");
+await p.waitForSelector(".history-item");
+check("history lists earlier versions", (await p.$$(".history-item")).length >= 2);
+await p.click(".history-item");
+await sleep(400);
+await shot("history");
+await clickText(".dialog-foot .btn", "Close");
+await p.click('.detail-head .icon-btn[title="More"]');
+await sleep(200);
+await clickText(".menu-item", "Show QR code");
+await sleep(500);
+check("QR code renders", await p.$eval("img.qr", (i) => (i as HTMLImageElement).naturalWidth > 100));
+await clickText(".dialog-foot .btn", "Close");
+
+// ---- leaving the editor with unsaved changes asks first
+await clickText(".detail-head .btn", "Edit");
+await p.waitForSelector(".editor");
+await p.type('input[placeholder="Department"]', "X");
+await p.click('.detail-head .icon-btn[title="Cancel"]');
+await sleep(400);
+check("discard prompt appears", (await text("dialog[open] h2")) === "Discard changes?");
+await clickText("dialog[open] .btn", "Discard");
+await sleep(400);
+check("left the editor", !(await p.$(".editor")));
+
+// ---- search, delete, undo
+await p.goto(`${BASE}/#/`);
+await p.waitForSelector(".row[data-id]");
+await sleep(300);
+const count = async () => (await text(".list-head h1")).match(/\((\d+)\)/)![1];
+const before = await count();
+await p.type(".search-input", "zed");
+await sleep(300);
+check("search narrows the list", (await p.$$(".row[data-id]")).length === 1);
+await p.focus(".row[data-id]");
+await p.keyboard.press("#");
+await sleep(700);
+await clickText(".toast-action", "Undo");
+await sleep(700);
+await p.click(".search-input", { clickCount: 3 });
+await p.keyboard.press("Backspace");
+await sleep(300);
+check("undo brings the contact back", (await count()) === before, `${await count()} vs ${before}`);
+
+// ---- merge and trash
+await p.goto(`${BASE}/#/merge`);
+await p.waitForSelector(".dupe");
+await clickText(".dupe .btn", "Merge");
+await sleep(800);
+check("duplicates merged", (await text(".main")).includes("No duplicates found"));
+await p.goto(`${BASE}/#/trash`);
+await sleep(600);
+check("the merged-away copy is in the trash", (await text(".main")).includes("Grace"));
+await shot("trash");
+
+// ---- settings: sync password, backup, two-step setup
+await p.goto(`${BASE}/#/settings/sync`);
+await sleep(500);
+await clickText(".btn", "Create sync password");
+await p.type("dialog[open] input", "Test phone");
+await p.keyboard.press("Enter");
+await sleep(600);
+const shown = await p.$$eval("dialog[open] .copy-row code", (els) => els.map((e) => e.textContent));
+check("sync password is shown once", shown.length === 3 && /^[a-z2-7]{5}(-[a-z2-7]{5}){4}$/.test(shown[2]!), JSON.stringify(shown));
+await Deno.writeTextFile(`${OUT}/sync-password.txt`, shown[2] ?? "");
+await clickText("dialog[open] .btn", "Done");
+await sleep(500);
+check("sync password is listed", (await text(".table")).includes("Test phone"));
+
+await p.goto(`${BASE}/#/settings/backups`);
+await sleep(500);
+await clickText(".btn", "Back up now");
+await sleep(1500);
+check("backup is listed", (await text(".settings-body")).includes("-manual.zip"));
+await shot("backups");
+
+await p.goto(`${BASE}/#/settings/security`);
+await sleep(500);
+await clickText(".btn", "Turn on");
+await sleep(600);
+check("two-step setup shows a QR code", await p.$eval("dialog[open] img.qr", (i) => (i as HTMLImageElement).naturalWidth > 100));
+await shot("two-step");
+await clickText("dialog[open] .btn", "Cancel");
+await shot("security");
+
+// ---- phone width
+await p.setViewport({ width: 400, height: 820 });
+await p.goto(`${BASE}/#/new`);
+await p.waitForSelector(".editor");
+await sleep(300);
+await shot("mobile-editor");
+await p.goto(`${BASE}/#/`);
+await sleep(400);
+await p.click(".nav-toggle");
+await sleep(400);
+await shot("mobile-nav");
+
+console.log(failed ? `${failed} FAILED` : "ALL OK");
+await browser.close();
+if (failed) Deno.exit(1);

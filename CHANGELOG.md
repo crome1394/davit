@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to Davit. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-14
+
+First version.
+
+### Added
+
+- **CardDAV server** (RFC 6352): discovery through `/.well-known/carddav`,
+  `PROPFIND`, `REPORT` (`sync-collection`, `addressbook-multiget`,
+  `addressbook-query`), `PUT`/`DELETE` with `If-Match` / `If-None-Match`,
+  `MKCOL` and `PROPPATCH` for address books.
+- **Lossless storage**: cards are kept exactly as uploaded. Edits in the web
+  UI rewrite only the properties that changed; unknown properties,
+  parameters and line folding are preserved.
+- **Web interface**: contact list with search, sort and multi-select;
+  contact page; editor for names, phones, emails, addresses, dates,
+  websites, chat addresses, relations, custom fields, notes and photos;
+  keyboard shortcuts; light and dark themes; phone layout.
+- **Labels**, read both as `CATEGORIES` and as group cards, so they work with
+  either DAVx5 group setting. Stars.
+- **Merge and fix**: finds contacts sharing a name, email or phone number and
+  merges them without dropping values.
+- **Trash** (30 days by default) for deletions from the web UI and from sync
+  clients; **history** of earlier versions of each contact with restore.
+- **Import** of vCard 2.1, 3.0 and 4.0 with per-contact error reporting;
+  **export** of one contact, a selection, a label or a whole address book;
+  QR code for sharing a contact.
+- **Several address books** per account; move contacts between them.
+- **Security**: Argon2id password hashing; two-step sign-in (TOTP) with
+  recovery codes; per-device sync passwords that cannot sign in to the web
+  UI; wrong-guess lockout; activity log; session list with sign-out;
+  strict Content-Security-Policy; cross-site request checks; allow-list of
+  connecting addresses; host-name check.
+- **Backups**: automatic and manual, optionally encrypted with a passphrase
+  (age format), containing the database and every card as a `.vcf` file.
+  Restore contacts from the browser, or the whole database with
+  `davit restore`.
+- **Deployment**: systemd unit with sandboxing, install script with a
+  pre-upgrade backup and health check, `deploy/push.sh` to build locally and
+  install over SSH.

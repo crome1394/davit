@@ -1,0 +1,230 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-0
+FN:Ada Lovelace
+N:Lovelace;Ada;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:ada@example.com
+TEL;TYPE=CELL:+1 555 0100
+ORG:Analytical Engines Ltd
+TITLE:Mathematician
+CATEGORIES:myContacts,Friends,Family,starred
+BDAY:1815-12-10
+ADR;TYPE=HOME:;;12 St James's Square;London;;SW1Y 4JH;United Kingdom
+URL:https\://example.com/ada
+NOTE:Met at the Royal Society.\nPrefers letters to calls.
+item1.TEL:+44 20 7946 0000
+item1.X-ABLabel:Country house
+X-SOCIALPROFILE;type=mastodon:https://example.social/@ada
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-1
+FN:Alan Turing
+N:Turing;Alan;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:alan@example.org
+TEL;TYPE=CELL:+44 20 7946 0101
+ORG:Bletchley Works
+TITLE:Cryptanalyst
+CATEGORIES:myContacts,Work,starred
+BDAY:1912-06-23
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-2
+FN:Grace Hopper
+N:Hopper;Grace;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:grace@example.com
+TEL;TYPE=CELL:+1 555 0102
+ORG:Navy Systems
+TITLE:Rear Admiral
+CATEGORIES:myContacts,Work
+BDAY:1906-12-09
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-3
+FN:Katherine Johnson
+N:Johnson;Katherine;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:katherine@example.net
+TEL;TYPE=CELL:+1 555 0103
+ORG:Orbital Research
+TITLE:Mathematician
+CATEGORIES:myContacts,Work,Friends
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-4
+FN:Linus Pauling
+N:Pauling;Linus;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:linus@example.com
+TEL;TYPE=CELL:+1 555 0104
+ORG:Caltech Labs
+TITLE:Chemist
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-5
+FN:Marie Curie
+N:Curie;Marie;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:marie@example.org
+TEL;TYPE=CELL:+33 1 55 55 01 05
+ORG:Radium Institute
+TITLE:Physicist
+CATEGORIES:myContacts,Family,starred
+BDAY:1867-11-07
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-6
+FN:Nikola Tesla
+N:Tesla;Nikola;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:nikola@example.com
+TEL;TYPE=CELL:+1 555 0106
+ORG:Wardenclyffe
+TITLE:Engineer
+CATEGORIES:myContacts,Friends
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-7
+FN:Rosalind Franklin
+N:Franklin;Rosalind;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:rosalind@example.org
+TEL;TYPE=CELL:+44 20 7946 0107
+ORG:King's Lab
+TITLE:Chemist
+CATEGORIES:myContacts,Work
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-8
+FN:Tim Berners-Lee
+N:Berners-Lee;Tim;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:tim@example.net
+TEL;TYPE=CELL:+44 20 7946 0108
+ORG:Web Foundation
+TITLE:Director
+CATEGORIES:myContacts,Work
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-9
+FN:Hedy Lamarr
+N:Lamarr;Hedy;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:hedy@example.com
+TEL;TYPE=CELL:+1 555 0109
+TITLE:Inventor
+CATEGORIES:myContacts,Friends
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-10
+FN:Barbara Liskov
+N:Liskov;Barbara;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:barbara@example.edu
+TEL;TYPE=CELL:+1 555 0110
+ORG:MIT
+TITLE:Professor
+CATEGORIES:myContacts,Work
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-11
+FN:Dennis Ritchie
+N:Ritchie;Dennis;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:dennis@example.com
+TEL;TYPE=CELL:+1 555 0111
+ORG:Bell Labs
+TITLE:Researcher
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-12
+FN:Margaret Hamilton
+N:Hamilton;Margaret;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:margaret@example.org
+TEL;TYPE=CELL:+1 555 0112
+ORG:Apollo Software
+TITLE:Lead Engineer
+CATEGORIES:myContacts,Work,Family
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-13
+FN:Edsger Dijkstra
+N:Dijkstra;Edsger;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:edsger@example.nl
+TEL;TYPE=CELL:+31 20 555 0113
+TITLE:Professor
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-14
+FN:Radia Perlman
+N:Perlman;Radia;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:radia@example.com
+TEL;TYPE=CELL:+1 555 0114
+ORG:Network Co
+TITLE:Fellow
+CATEGORIES:myContacts,Work
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-15
+FN:Claude Shannon
+N:Shannon;Claude;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:claude.s@example.com
+TEL;TYPE=CELL:+1 555 0115
+ORG:Bell Labs
+TITLE:Mathematician
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-16
+FN:Annie Easley
+N:Easley;Annie;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:annie@example.gov
+TEL;TYPE=CELL:+1 555 0116
+ORG:Lewis Center
+TITLE:Computer Scientist
+CATEGORIES:myContacts,Friends
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-17
+FN:John von Neumann
+N:von Neumann;John;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:john@example.edu
+TEL;TYPE=CELL:+1 555 0117
+ORG:Institute for Study
+TITLE:Professor
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-18
+FN:Sophie Wilson
+N:Wilson;Sophie;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:sophie@example.co.uk
+TEL;TYPE=CELL:+44 20 7946 0118
+ORG:Acorn
+TITLE:Designer
+CATEGORIES:myContacts,Work
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-19
+FN:Vint Cerf
+N:Cerf;Vint;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:vint@example.com
+TEL;TYPE=CELL:+1 555 0119
+ORG:Internet Society
+TITLE:Evangelist
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+UID:seed-dup
+FN:Grace M. Hopper
+N:Hopper;Grace;M.;;
+EMAIL:grace@example.com
+TEL;TYPE=HOME:+1 555 0199
+END:VCARD

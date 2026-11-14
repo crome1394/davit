@@ -63,6 +63,7 @@ struct_excessive_bools = "allow"
 cast_precision_loss = "allow"
 # Async handlers without an await still must be async for the router.
 unused_async = "allow"
+unused_async_trait_impl = "allow"
 # Handlers of one router share a signature even when one cannot fail.
 unnecessary_wraps = "allow"
 # XML is assembled with format!; write! on a String reads worse and gains nothing here.

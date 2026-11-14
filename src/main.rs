@@ -196,6 +196,8 @@ async fn serve() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .with_target(false)
+        // Colour codes only on a terminal; the journal gets plain text.
+        .with_ansi(std::io::stdout().is_terminal())
         .init();
     let cfg = Config::from_env()?;
     let conn = open_db(&cfg)?;

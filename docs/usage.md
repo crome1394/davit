@@ -1,0 +1,82 @@
+# Using the web interface
+
+## The list
+
+Contacts are listed alphabetically, starred ones first. Click a contact to
+open it. The search box filters as you type: names, companies, emails,
+phone numbers (with or without spaces), addresses, notes and labels.
+
+Hover a row for quick actions (star, edit, more). Click a contact's picture
+to select it; shift-click selects a range. With contacts selected, the bar
+at the top applies labels, merges, stars, exports, moves or deletes them
+all.
+
+The list's ⋮ menu chooses sorting by first or last name.
+
+## Editing
+
+**Create contact** or **Edit** opens the editor. Add as many phones,
+emails, addresses, dates, websites, related people, chat addresses and
+custom fields as you need. Each has a label (Home, Work, …) or **Custom…**
+for your own. The arrow beside the name shows prefix, middle name, suffix,
+nickname and phonetic names. A birthday may leave the year out.
+
+Click the picture to add a photo; it is cropped square and scaled down.
+
+Save with the button or Ctrl+Enter. If the contact was changed on a phone
+while you were editing, Davit tells you instead of overwriting it.
+
+## Labels
+
+Labels group contacts ("Family", "Work"); a contact can have several. Create
+them with **+** in the sidebar, apply them from a contact's page, the
+editor, or the selection bar. Rename or delete a label from its ⋮ in the
+sidebar; deleting a label never deletes contacts. Labels sync to phones as
+groups.
+
+## Merge and fix
+
+Lists contacts that share a name, an email address or a phone number.
+**Merge** folds them into one: every phone, email, address and note is
+kept, the first contact keeps its name and photo, and the extra copies go
+to the trash. **Dismiss** hides a suggestion on this device.
+
+## Trash and history
+
+Deleted contacts go to the **Trash** for 30 days, whether deleted here or
+on a phone, and can be restored from there. Right after deleting, **Undo**
+in the message at the bottom does the same.
+
+A contact's ⋮ → **History** lists its earlier versions with what changed
+them (the web UI, a sync app, an import). Restoring one makes it current.
+
+## Import and export
+
+**Import** takes vCard (`.vcf`) files, versions 2.1, 3.0 and 4.0. From
+Google Contacts choose *Export → vCard (for iOS Contacts)*. Importing the
+same file twice updates contacts rather than duplicating them. Contacts
+that cannot be read are listed; the rest are imported.
+
+**Export** downloads the whole address book; a selection, a label or a
+single contact can be exported from their own menus. A contact's
+**Show QR code** lets another phone add it with its camera.
+
+## Address books
+
+Most people need one. More can be added under **Settings → Address books**;
+each syncs separately. Select contacts and choose **Move** to move them.
+
+## Keyboard
+
+| Key | |
+|---|---|
+| `/` | Search |
+| `c` | Create contact |
+| `j` / `k` | Next / previous contact |
+| `Enter` | Open |
+| `x` | Select |
+| `s` | Star |
+| `e` | Edit |
+| `#` | Delete |
+| `Esc` | Back, or clear selection |
+| `?` | Show this list |
