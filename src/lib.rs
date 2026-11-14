@@ -9,6 +9,7 @@ pub mod caldav;
 pub mod config;
 pub mod contact;
 pub mod dav;
+pub mod event;
 pub mod db;
 pub mod fetch;
 pub mod guard;

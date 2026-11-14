@@ -186,7 +186,7 @@ pub fn when(prop: &Prop) -> Option<When> {
 }
 
 /// Every value of a property that may list several (`EXDATE`, `RDATE`).
-fn whens(prop: &Prop) -> Vec<When> {
+pub fn whens(prop: &Prop) -> Vec<When> {
     let tzid = prop.param("TZID").and_then(|p| p.values.first()).map(String::as_str);
     // An RDATE may also hold periods (`start/end`); only the start matters.
     prop.value.split(',').filter_map(|v| parse_value(v.split('/').next().unwrap_or(v), tzid)).collect()
