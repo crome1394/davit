@@ -65,6 +65,9 @@ All notable changes to Davit. The format follows
 
 ### Changed
 
+- `AGENTS.md` is organised around data integrity, security and code
+  quality, in that order, with the rules each one implies.
+
 - Only vCard 3.0 is offered to sync clients, so apps that can write either
   version (DAVx5) write the one every app, Apple's included, can read.
   **Merge and fix** offers to convert contacts already stored as 4.0.
