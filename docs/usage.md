@@ -85,6 +85,22 @@ else is linked: the contact is not edited, and your user name, display name
 and password stay as they are. If the contact is deleted the mark simply
 lapses.
 
+## Accounts (administrators)
+
+**Settings → Accounts** lists everyone with an account and lets the
+administrator (the first account) add one, set a new password for someone
+who is locked out, turn off their two-step sign-in, or delete an account.
+Each change asks for the administrator's own password. Deleting removes
+the account's contacts, trash and history for good; a backup is written
+first and is the only way back.
+
+Accounts are separate: an administrator cannot see another account's
+contacts in the web interface. Backups, however, hold every account. To
+give another account a copy of some contacts, export them and import the
+file while signed in as that account.
+
+The same can be done on the server with `davit user add|passwd|reset-2fa`.
+
 ## Server (administrators)
 
 **Settings → Server** shows how full the server is: disk, memory, the

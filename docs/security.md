@@ -44,6 +44,11 @@ passwords are separate and keep working until revoked.
   public internet (the check is made when connecting, so a redirect or a
   crafted host name cannot reach your network), and the result is
   re-encoded like any uploaded photo.
+- **Administrators** can add and remove accounts and reset another
+  account's password or two-step sign-in, each time after entering their
+  own password again. They cannot read another account's contacts through
+  the web interface. Backups hold every account, so the backup passphrase
+  protects everyone's contacts.
 - **Cross-site requests** are refused: the session cookie is not sent from
   other sites, and changes need a header other sites cannot add.
 - **Request parsing**: XML with a document type declaration is refused;

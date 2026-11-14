@@ -26,6 +26,12 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Settings → Accounts** (administrators): list the accounts, add one,
+  set a new password for someone, turn off their two-step sign-in, or
+  delete an account (a backup is written first). Every change asks for
+  the administrator's own password, and none of it shows another account's
+  contacts.
+
 - **Your own contact**: mark the contact that is you (a contact's ⋮ →
   "This is me", or Settings → Account) and its photo becomes your picture
   in Davit. Only the link is stored; the contact, the user name and the

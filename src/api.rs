@@ -177,6 +177,10 @@ pub fn routes(state: State) -> Router<State> {
         .route("/account/app-passwords", post(create_app_password))
         .route("/account/app-passwords/{id}", delete(delete_app_password))
         .route("/account/sessions/{id}", delete(delete_session))
+        .route("/users", get(users).post(create_user))
+        .route("/users/{id}", delete(delete_user))
+        .route("/users/{id}/password", post(set_user_password))
+        .route("/users/{id}/two-step-off", post(user_two_step_off))
         .route("/server", get(server))
         .route("/backups", get(backups).post(create_backup))
         .route("/backups/upload", post(upload_backup))
@@ -1268,6 +1272,7 @@ async fn verify_current(state: &State, auth: &Auth, password: String) -> Result<
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
     if good {
+        state.limiter.clear(&key);
         Ok(())
     } else {
         state.limiter.fail(&key, now);
@@ -1400,6 +1405,110 @@ async fn delete_session(AxState(state): AxState<State>, auth: Auth, Path(id): Pa
 }
 
 // -------------------------------------------------------------- backups
+
+// --------------------------------------------------------------- people
+//
+// An administrator can add and remove accounts and help someone back in.
+// They cannot read another account's contacts through any of this. Every
+// change asks for the administrator's own password again, so a browser left
+// signed in is not enough to take over or delete an account.
+
+async fn users(AxState(state): AxState<State>, auth: Auth) -> R {
+    auth.admin()?;
+    ok(json!({ "users": db::accounts(&state.db.lock())?, "you": auth.user.id }))
+}
+
+#[derive(Deserialize)]
+struct UserBody {
+    #[serde(default)]
+    username: String,
+    /// The password for the account being created or reset.
+    #[serde(default)]
+    password: String,
+    /// The administrator's own password.
+    #[serde(default)]
+    confirm: String,
+}
+
+async fn hash_new_password(password: String) -> Result<String, ApiError> {
+    if password.chars().count() < auth::MIN_PASSWORD {
+        return Err(bad(&format!("Use at least {} characters for the password.", auth::MIN_PASSWORD)));
+    }
+    Ok(tokio::task::spawn_blocking(move || auth::hash_password(&password)).await.map_err(|e| anyhow::anyhow!(e))??)
+}
+
+/// The account an administrative request is about; never the
+/// administrator's own, which is managed under Account and Security.
+fn other_user(conn: &Connection, auth: &Auth, id: i64) -> Result<db::User, ApiError> {
+    if id == auth.user.id {
+        return Err(bad("Manage your own account under Account and Security."));
+    }
+    db::user_by_id(conn, id)?.ok_or_else(missing)
+}
+
+async fn create_user(AxState(state): AxState<State>, auth: Auth, Json(body): Json<UserBody>) -> R {
+    auth.admin()?;
+    let name = body.username.trim().to_ascii_lowercase();
+    if !db::valid_username(&name) {
+        return Err(bad("User names use a-z, 0-9, '-', '_' and '.', up to 32 characters."));
+    }
+    if db::user_by_name(&state.db.lock(), &name)?.is_some() {
+        return Err(bad("That user name is taken."));
+    }
+    let hash = hash_new_password(body.password).await?;
+    verify_current(&state, &auth, body.confirm).await?;
+    let conn = state.db.lock();
+    let id = db::create_user(&conn, &name, &hash, false)?;
+    auth.audit(&conn, "account-created", &name);
+    ok(json!({ "id": id, "username": name }))
+}
+
+async fn set_user_password(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i64>, Json(body): Json<UserBody>) -> R {
+    auth.admin()?;
+    let user = other_user(&state.db.lock(), &auth, id)?;
+    let hash = hash_new_password(body.password).await?;
+    verify_current(&state, &auth, body.confirm).await?;
+    let conn = state.db.lock();
+    db::set_password(&conn, user.id, &hash)?;
+    // Whoever was signed in with the old password is signed out.
+    db::delete_sessions(&conn, user.id, None)?;
+    auth.audit(&conn, "account-password-set", &user.username);
+    db::audit(&conn, Some((user.id, &user.username)), &auth.client.ip, &auth.client.agent, "password-changed", "by an administrator");
+    ok(json!({ "ok": true }))
+}
+
+async fn user_two_step_off(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i64>, Json(body): Json<UserBody>) -> R {
+    auth.admin()?;
+    let user = other_user(&state.db.lock(), &auth, id)?;
+    verify_current(&state, &auth, body.confirm).await?;
+    let conn = state.db.lock();
+    db::set_totp(&conn, user.id, None, false, "")?;
+    auth.audit(&conn, "account-two-step-off", &user.username);
+    db::audit(&conn, Some((user.id, &user.username)), &auth.client.ip, &auth.client.agent, "two-step-disabled", "by an administrator");
+    ok(json!({ "ok": true }))
+}
+
+/// Deletes an account with all its contacts. A backup is written first, so
+/// the one way back exists before anything is removed.
+async fn delete_user(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i64>, Json(body): Json<UserBody>) -> R {
+    auth.admin()?;
+    let user = other_user(&state.db.lock(), &auth, id)?;
+    if body.username.trim() != user.username {
+        return Err(bad("Type the account's user name to confirm."));
+    }
+    verify_current(&state, &auth, body.confirm).await?;
+    let st = state.clone();
+    let backup = tokio::task::spawn_blocking(move || {
+        let _guard = st.backup_lock.blocking_lock();
+        backup::create_live(&st.db, &st.cfg.backup_dir(), st.cfg.backup_passphrase.as_deref(), "before-account-delete")
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e))??;
+    let conn = state.db.lock();
+    db::delete_user(&conn, user.id)?;
+    auth.audit(&conn, "account-deleted", &format!("{} (backup {backup})", user.username));
+    ok(json!({ "backup": backup }))
+}
 
 /// The Server tab: how full the server is and what this build is made of.
 async fn server(AxState(state): AxState<State>, auth: Auth) -> R {

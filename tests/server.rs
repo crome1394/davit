@@ -483,3 +483,51 @@ async fn an_account_can_mark_its_own_contact() {
     assert!(session().await["user"]["me"].is_null());
 }
 
+#[tokio::test]
+async fn an_administrator_manages_other_accounts() {
+    let s = server();
+    let cookie = s.login().await;
+    let list = || async { s.api("GET", "/api/users", &cookie, Value::Null).await.json() };
+    let before = list().await;
+    assert_eq!(before["users"].as_array().unwrap().len(), 2);
+    let me = before["you"].as_i64().unwrap();
+
+    // Adding needs the administrator's own password again.
+    let new = json!({ "username": "Cy", "password": "a long enough one", "confirm": "not my password" });
+    assert_eq!(s.api("POST", "/api/users", &cookie, new).await.status, StatusCode::FORBIDDEN);
+    let new = json!({ "username": "Cy", "password": "short", "confirm": PASSWORD });
+    assert_eq!(s.api("POST", "/api/users", &cookie, new).await.status, StatusCode::BAD_REQUEST);
+    let new = json!({ "username": "Cy", "password": "a long enough one", "confirm": PASSWORD });
+    let cy = s.api("POST", "/api/users", &cookie, new).await.json()["id"].as_i64().unwrap();
+    let sign_in = |password: &'static str| s.api("POST", "/api/login", "", json!({ "username": "cy", "password": password }));
+    let cy_cookie = {
+        let r = sign_in("a long enough one").await;
+        assert_eq!(r.status, StatusCode::OK);
+        r.headers[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string()
+    };
+
+    // The new account is not an administrator and sees none of this.
+    assert_eq!(s.api("GET", "/api/users", &cy_cookie, Value::Null).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(s.api("GET", "/api/server", &cy_cookie, Value::Null).await.status, StatusCode::FORBIDDEN);
+
+    // A new password signs the account out and replaces the old one.
+    let reset = json!({ "password": "another long one", "confirm": PASSWORD });
+    assert_eq!(s.api("POST", &format!("/api/users/{cy}/password"), &cookie, reset).await.status, StatusCode::OK);
+    assert_eq!(s.api("GET", "/api/session", &cy_cookie, Value::Null).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in("a long enough one").await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in("another long one").await.status, StatusCode::OK);
+
+    // An administrator's own account is not managed here, and deleting
+    // another needs its name typed and the password.
+    let own = json!({ "username": "ada", "confirm": PASSWORD });
+    assert_eq!(s.api("DELETE", &format!("/api/users/{me}"), &cookie, own).await.status, StatusCode::BAD_REQUEST);
+    let wrong = json!({ "username": "someone", "confirm": PASSWORD });
+    assert_eq!(s.api("DELETE", &format!("/api/users/{cy}"), &cookie, wrong).await.status, StatusCode::BAD_REQUEST);
+    let right = json!({ "username": "cy", "confirm": PASSWORD });
+    let gone = s.api("DELETE", &format!("/api/users/{cy}"), &cookie, right).await;
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
+    assert!(gone.json()["backup"].as_str().unwrap().contains("before-account-delete"));
+    assert_eq!(list().await["users"].as_array().unwrap().len(), 2);
+    assert_eq!(sign_in("another long one").await.status, StatusCode::UNAUTHORIZED);
+}
+

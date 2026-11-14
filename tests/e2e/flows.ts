@@ -243,6 +243,27 @@ await clickText(".menu-item", "This is not me");
 await sleep(700);
 check("the mark can be removed", !(await p.$(".topbar .account img")) && !(await text(".hero h1")).includes("You"));
 
+// ---- accounts
+await p.goto(`${BASE}/#/settings/people`);
+await p.waitForSelector(".table");
+await clickText(".btn", "Add an account");
+await p.waitForSelector("dialog[open] form");
+const fill = async (values: string[]) => {
+  const inputs = await p.$$("dialog[open] form input.input");
+  for (let i = 0; i < values.length; i++) await inputs[i].type(values[i]);
+};
+await fill(["guest", "guest-password-123", "demo-password-123"]);
+await clickText("dialog[open] .btn", "Add account");
+await sleep(1200);
+check("an account is added", (await text(".table")).includes("guest"), await text(".table"));
+await shot("accounts");
+await clickText(".table .btn", "Delete");
+await p.waitForSelector("dialog[open] form");
+await fill(["guest", "demo-password-123"]);
+await clickText("dialog[open] .btn", "Delete account");
+await sleep(2500);
+check("and deleted again, with a backup first", !(await text(".table")).includes("guest") && (await text("#toasts")).includes("before-account-delete"), await text("#toasts"));
+
 // ---- server tab
 await p.goto(`${BASE}/#/settings/server`);
 await p.waitForSelector(".gauge");

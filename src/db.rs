@@ -309,6 +309,57 @@ pub fn create_user(conn: &Connection, username: &str, password_hash: &str, admin
     Ok(id)
 }
 
+/// One row of the administrator's list of accounts.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub admin: bool,
+    pub two_step: bool,
+    pub created: i64,
+    pub contacts: i64,
+    pub sync_passwords: i64,
+    /// When a browser or a sync client of the account was last active.
+    pub last_active: Option<i64>,
+}
+
+pub fn accounts(conn: &Connection) -> Result<Vec<Account>> {
+    let mut st = conn.prepare(
+        "SELECT u.id, u.username, u.display_name, u.is_admin, u.totp_enabled, u.created,
+            (SELECT COUNT(*) FROM cards c JOIN addressbooks b ON b.id = c.book_id WHERE b.user_id = u.id AND c.is_group = 0),
+            (SELECT COUNT(*) FROM app_passwords a WHERE a.user_id = u.id),
+            MAX(COALESCE((SELECT MAX(last_seen) FROM sessions s WHERE s.user_id = u.id), 0),
+                COALESCE((SELECT MAX(last_used) FROM app_passwords a WHERE a.user_id = u.id), 0))
+         FROM users u ORDER BY u.id",
+    )?;
+    let rows = st
+        .query_map([], |r| {
+            Ok(Account {
+                id: r.get(0)?,
+                username: r.get(1)?,
+                display_name: r.get(2)?,
+                admin: r.get(3)?,
+                two_step: r.get(4)?,
+                created: r.get(5)?,
+                contacts: r.get(6)?,
+                sync_passwords: r.get(7)?,
+                last_active: r.get::<_, i64>(8).map(|t| (t > 0).then_some(t))?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Removes an account and everything it owns: address books, contacts,
+/// trash, history, sessions and sync passwords. Nothing of it is
+/// recoverable afterwards except from a backup, so callers make one first.
+pub fn delete_user(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM users WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 pub fn set_password(conn: &Connection, user_id: i64, hash: &str) -> Result<()> {
     conn.execute("UPDATE users SET password_hash = ?2 WHERE id = ?1", params![user_id, hash])?;
     Ok(())
@@ -1327,6 +1378,23 @@ mod tests {
         // Deleted: the link simply stops resolving.
         delete_card(&conn, book, "a.vcf", "test").unwrap();
         assert!(me_card(&conn, &user()).unwrap().is_none());
+    }
+
+    #[test]
+    fn accounts_are_listed_and_deleted_whole() {
+        let (conn, book) = setup();
+        put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        let bob = create_user(&conn, "bob", "hash", false).unwrap();
+        let bobs = books(&conn, bob).unwrap()[0].id;
+        put_card(&conn, bobs, "b.vcf", &card("u2", "Bob"), "test").unwrap();
+        delete_card(&conn, bobs, "b.vcf", "test").unwrap();
+        put_card(&conn, bobs, "c.vcf", &card("u3", "Cy"), "test").unwrap();
+        let list = accounts(&conn).unwrap();
+        assert_eq!(list.iter().map(|a| (a.username.as_str(), a.admin, a.contacts)).collect::<Vec<_>>(), vec![("ada", true, 1), ("bob", false, 1)]);
+        delete_user(&conn, bob).unwrap();
+        assert_eq!(accounts(&conn).unwrap().len(), 1);
+        let left: i64 = conn.query_row("SELECT (SELECT COUNT(*) FROM cards) + (SELECT COUNT(*) FROM trash) + (SELECT COUNT(*) FROM tombstones)", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 1, "only the other account's contact remains");
     }
 
     #[test]

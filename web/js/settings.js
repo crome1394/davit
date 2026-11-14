@@ -4,9 +4,9 @@ import { api, get, post, put, del } from './api.js';
 import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
 import { state, go, loadSession, loadContacts, changed, saveSettings, setting, meContact, setMe, sorted } from './app.js';
 
-const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']];
+const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']];
 // Tabs only an administrator sees.
-const ADMIN_TABS = ['backups', 'server'];
+const ADMIN_TABS = ['people', 'backups', 'server'];
 
 function field(label, control, hint) {
   return h('label', { class: 'field' }, h('span', {}, label), control, hint ? h('span', { class: 'hint' }, hint) : null);
@@ -36,7 +36,7 @@ export async function showSettings(main, tab) {
     body);
   const redraw = () => showSettings(main, tab);
   try {
-    const parts = await { account, sync, security, books, backups, server }[tab](redraw);
+    const parts = await { account, sync, security, books, people, backups, server }[tab](redraw);
     add(clear(body), parts);
   } catch (e) {
     add(clear(body), h('p', { class: 'form-error' }, e.message));
@@ -401,6 +401,82 @@ async function server() {
       table(['Library', 'Version'], direct.map((l) => [l.name, l.version]), ''),
       h('details', { class: 'more-libs' }, h('summary', {}, `Show the other ${indirect.length}`),
         table(['Library', 'Version'], indirect.map((l) => [l.name, l.version]), ''))),
+  ];
+}
+
+// --------------------------------------------------------------- people
+
+// A form in a dialog. `fields` are [key, label, type, hint]; resolves with
+// the values, or null when cancelled. Every change to someone else's
+// account asks for the administrator's own password, so it is always last.
+function accountForm(title, intro, fields, okLabel, danger = false) {
+  return new Promise((resolve) => {
+    let answer = null;
+    const inputs = {};
+    const all = [...fields, ['confirm', 'Your own password', 'password', 'To confirm it is you making this change.']];
+    const form = h('form', { onsubmit: (ev) => { ev.preventDefault(); collect(); d.close(); } },
+      intro ? h('p', {}, intro) : null,
+      all.map(([key, label, type, hint]) => {
+        inputs[key] = h('input', { class: 'input', type, autocomplete: type === 'password' ? (key === 'confirm' ? 'current-password' : 'new-password') : 'off', spellcheck: false, required: true });
+        return field(label, inputs[key], hint);
+      }),
+      h('button', { type: 'submit', hidden: true }));
+    const collect = () => { answer = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value])); };
+    const d = dialog({
+      title, body: form, onclose: () => resolve(answer),
+      actions: [{ label: 'Cancel' }, { label: okLabel, kind: danger ? 'danger' : 'primary', run: collect }],
+    });
+    inputs[all[0][0]].focus();
+  });
+}
+
+async function people(redraw) {
+  const data = await get('/users');
+  const act = async (run, done) => {
+    try { const r = await run(); toast(typeof done === 'function' ? done(r) : done); redraw(); } catch (e) { showError(e); }
+  };
+  const add_ = async () => {
+    const v = await accountForm('Add an account', 'The person signs in with this user name and password, and can change the password afterwards.', [
+      ['username', 'User name', 'text', 'Lower-case letters, digits, "-", "_" and "."; it becomes part of their sync address.'],
+      ['password', 'Their password', 'password', 'At least 10 characters.'],
+    ], 'Add account');
+    if (v) act(() => post('/users', v), `Account ${v.username.trim().toLowerCase()} created.`);
+  };
+  const setPassword = async (u) => {
+    const v = await accountForm(`New password for ${u.username}`, 'Their browsers are signed out. Phones keep syncing: sync passwords are separate and not changed.', [
+      ['password', 'New password', 'password', 'At least 10 characters.'],
+    ], 'Set password');
+    if (v) act(() => post(`/users/${u.id}/password`, v), 'Password set.');
+  };
+  const twoStepOff = async (u) => {
+    const v = await accountForm(`Turn off two-step sign-in for ${u.username}`, 'For someone who lost their authenticator and recovery codes. They can turn it on again after signing in.', [], 'Turn off', true);
+    if (v) act(() => post(`/users/${u.id}/two-step-off`, v), 'Two-step sign-in is off for that account.');
+  };
+  const remove = async (u) => {
+    const v = await accountForm(`Delete ${u.username}`, `This removes the account and its ${u.contacts} contact${u.contacts === 1 ? '' : 's'}, its trash and its history, and stops its phones syncing. A backup is made first; that backup is the only way back.`, [
+      ['username', `Type ${u.username} to confirm`, 'text', ''],
+    ], 'Delete account', true);
+    if (v) act(() => api('DELETE', `/users/${u.id}`, v), (r) => `Account deleted. Backup made first: ${r.backup}`);
+  };
+  return [
+    card('Accounts',
+      h('p', { class: 'hint' }, 'Each account is separate: its own sign-in, address books, sync passwords and trash. As administrator you can add and remove accounts and help someone back in, but you cannot see their contacts here.'),
+      table(['User name', 'Contacts', 'Phones', 'Last active', ''], data.users.map((u) => [
+        h('span', {}, h('strong', {}, u.username), u.displayName && u.displayName !== u.username ? ` ${u.displayName}` : '',
+          u.id === data.you ? h('span', { class: 'chip' }, 'You') : null, u.admin ? h('span', { class: 'chip' }, 'Administrator') : null,
+          u.twoStep ? h('span', { class: 'chip' }, 'Two-step') : null),
+        String(u.contacts), String(u.syncPasswords), u.lastActive ? when(u.lastActive) : 'Never',
+        u.id === data.you ? h('span', { class: 'hint' }, 'Under Account and Security') : h('span', { class: 'row-acts' },
+          button('Set password', () => setPassword(u), { kind: 'text' }),
+          u.twoStep ? button('Two-step off', () => twoStepOff(u), { kind: 'text' }) : null,
+          button('Delete', () => remove(u), { kind: 'text danger' })),
+      ]), ''),
+      h('div', { class: 'card-foot' }, button('Add an account', add_, { kind: 'primary', icon: 'plus' }))),
+    card('Good to know',
+      h('ul', { class: 'notes' },
+        h('li', {}, h('strong', {}, 'Backups hold every account. '), 'Whoever can open a backup can read everyone\'s contacts, so the backup passphrase protects all of them.'),
+        h('li', {}, h('strong', {}, 'A separate account for a separate set of contacts. '), 'An account with only a few contacts, synced into a separate profile on a phone, lets apps in that profile see just those few. The sync guide explains how.'),
+        h('li', {}, h('strong', {}, 'Copying contacts to another account: '), 'export them here (select them, then Export), sign in as the other account and import the file.'))),
   ];
 }
 

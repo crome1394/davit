@@ -41,6 +41,24 @@ books: after an upgrade from a version that also offered 4.0, open the
 account in DAVx5 and choose **Refresh address book list** once. Contacts
 that were saved as 4.0 before can be converted under **Merge and fix**.
 
+## Showing an app only some contacts (Android)
+
+Android gives an app either all contacts on the phone or none; it cannot
+be limited to one account. What does work is a second **profile** on the
+phone, which has its own contacts, separate from the main one:
+
+1. In Davit, add an account that will hold only the contacts the app may
+   see (**Settings → Accounts**), sign in as it and import or create those
+   contacts.
+2. On the phone, create a separate profile: **Private space** on Android
+   15 and later, or a work profile made with an app such as Shelter.
+3. Inside that profile, install DAVx5 and the app (a messenger, say), and
+   connect DAVx5 to the new Davit account with a sync password of its own.
+
+The app in that profile now sees only that account's contacts, and the
+main profile's contacts stay out of its reach. This depends on the phone:
+profiles differ between Android versions and makers.
+
 ## Other clients
 
 | Client | Where |
