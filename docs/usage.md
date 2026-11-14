@@ -11,7 +11,9 @@ to select it; shift-click selects a range. With contacts selected, the bar
 at the top applies labels, merges, stars, exports, moves or deletes them
 all.
 
-The list's ⋮ menu chooses sorting by first or last name.
+The list's ⋮ menu chooses sorting by first or last name. The strip of
+letters down the right edge jumps to that letter; **#** is for names that
+start with a digit or symbol.
 
 ## Editing
 

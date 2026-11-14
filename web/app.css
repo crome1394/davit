@@ -288,6 +288,22 @@ td .chip, .table .chip { margin-left: 8px; }
   content: attr(data-letter); position: absolute; left: 14px; top: 50%; transform: translateY(-50%);
   color: var(--accent); font-weight: 650; font-size: .9rem;
 }
+/* The letter strip: a zero-height sticky anchor, so the column of letters
+   stays in view while the list scrolls under it. */
+.jump { position: sticky; top: 0; height: 0; z-index: 4; }
+.jump-inner {
+  position: absolute; right: -16px; top: 58px; width: 24px;
+  height: calc(100dvh - 60px - 12px - 58px - 20px); max-height: 760px;
+  display: flex; flex-direction: column;
+}
+.jump button {
+  flex: 1 1 0; min-height: 0; padding: 0; border: 0; background: none; border-radius: 6px; cursor: pointer;
+  color: var(--accent); font: inherit; font-size: clamp(.55rem, 1.55vh, .8rem); font-weight: 650; line-height: 1;
+}
+.jump button:hover, .jump button:focus-visible { background: var(--hover); }
+.jump button.none { color: var(--muted); opacity: .45; font-weight: 400; }
+.list-view:has(.jump) .list, .list-view:has(.jump) .list-head, .list-view:has(.jump) .selbar { margin-right: 14px; }
+.row[data-id] { scroll-margin-top: 96px; }
 .section { padding: 18px 8px 6px 44px; color: var(--muted); font-size: .8rem; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; }
 .cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell.name { display: flex; align-items: center; gap: 14px; font-weight: 500; }
@@ -481,7 +497,7 @@ td .chip, .table .chip { margin-left: 8px; }
 
 /* ---- narrower screens */
 
-.advice { margin-top: 12px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 8px 8px 0; }
+.advice { margin-top: 12px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 8px 8px 0; }
 .advice p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
 
 @media (max-width: 1180px) {
@@ -512,6 +528,9 @@ td .chip, .table .chip { margin-left: 8px; }
   .row { grid-template-columns: minmax(0, 1fr) 84px; padding-left: 8px; min-height: 56px; }
   .row .cell.email, .row .cell.phone, .row.cols, .row .hover-only { display: none; }
   .row.lettered::before { display: none; }
+  .jump-inner { right: -8px; top: 60px; width: 22px; height: calc(100dvh - 60px - 60px - 96px); }
+  .list-view:has(.jump) .list { margin-right: 18px; }
+  .row[data-id] { scroll-margin-top: 60px; }
   .section { padding: 14px 8px 4px; }
   .row .unstarred { visibility: visible; }
   .trash-row { grid-template-columns: minmax(0, 1fr) 48px; }

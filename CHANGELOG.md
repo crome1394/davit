@@ -6,6 +6,11 @@ All notable changes to Davit. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Letter strip** on the right of the contact list: click `#` or a letter
+  to jump to the first contact filed under it.
+
 ### Changed
 
 - The sync settings and the new-sync-password dialog say which DAVx5

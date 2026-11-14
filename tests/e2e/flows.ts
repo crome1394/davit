@@ -189,6 +189,21 @@ await shot("two-step");
 await clickText("dialog[open] .btn", "Cancel");
 await shot("security");
 
+// ---- letter strip
+await p.goto(`${BASE}/#/`);
+await p.waitForSelector(".jump button");
+await sleep(300);
+const strip = await p.$$eval(".jump button", (els) => els.map((e) => e.textContent).join(""));
+check("letter strip lists # and A to Z", strip.startsWith("#ABC") && strip.includes("XYZ"), strip);
+const jumped = await p.evaluate(() => {
+  const b = [...document.querySelectorAll<HTMLElement>(".jump button:not(.none)")].pop()!;
+  b.click();
+  const row = document.activeElement as HTMLElement;
+  return [b.textContent, row.dataset.letter, row.getBoundingClientRect().top < innerHeight];
+});
+check("a letter jumps to its first contact", jumped[0] === jumped[1] && jumped[2] === true, JSON.stringify(jumped));
+await shot("letters");
+
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });
 await p.goto(`${BASE}/#/new`);
@@ -200,6 +215,9 @@ await sleep(400);
 await p.click(".nav-toggle");
 await sleep(400);
 await shot("mobile-nav");
+await p.click(".scrim");
+await sleep(300);
+await shot("mobile-list");
 
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();

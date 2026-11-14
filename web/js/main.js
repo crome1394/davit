@@ -238,6 +238,29 @@ function selectionBar(list) {
   );
 }
 
+// The strip of letters down the right edge: "#", A to Z, and any other
+// letters the list uses. A letter nobody has is dimmed and jumps to the
+// next one that exists.
+function jumpStrip(firstRow) {
+  const latin = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  const others = [...firstRow.keys()].filter((l) => l !== '#' && !latin.includes(l));
+  const letters = ['#', ...[...latin, ...others].sort(new Intl.Collator(undefined, { sensitivity: 'base' }).compare)];
+  const inner = h('div', { class: 'jump-inner' });
+  letters.forEach((l, n) => {
+    const target = firstRow.get(l) || letters.slice(n + 1).map((x) => firstRow.get(x)).find(Boolean);
+    add(inner, h('button', {
+      type: 'button', class: firstRow.has(l) ? '' : 'none', 'aria-label': l === '#' ? 'Jump to numbers and symbols' : `Jump to ${l}`,
+      onclick: () => {
+        if (!target) { mainEl.scrollTop = mainEl.scrollHeight; return; }
+        target.scrollIntoView({ block: 'start' });
+        target.focus({ preventScroll: true });
+        cursor = [...mainEl.querySelectorAll('.row[data-id]')].indexOf(target);
+      },
+    }, l));
+  });
+  return h('nav', { class: 'jump', 'aria-label': 'Jump to a letter' }, inner);
+}
+
 function renderList() {
   const list = visibleContacts();
   const title = route.label ? route.label : route.starred ? 'Starred' : 'Contacts';
@@ -256,6 +279,7 @@ function renderList() {
         { label: 'Refresh', icon: 'sync', run: () => loadContacts() },
       ])));
   const body = h('div', { class: 'list', role: 'table', 'aria-label': title });
+  let jump = null;
   if (!state.loaded) {
     add(body, h('p', { class: 'loading' }, 'Loading…'));
   } else if (!list.length) {
@@ -279,16 +303,24 @@ function renderList() {
       for (const c of stars) add(body, row(c, i++));
       add(body, h('div', { class: 'section' }, `Contacts (${list.length})`));
     }
-    let letter = '';
+    // The first row of each letter is marked, and the strip on the right
+    // jumps to it. Digits and symbols share "#"; accents fold into their
+    // base letter so "É" files under "E", as the sort order does.
     const key = setting('sort', 'given') === 'family' ? 'sortFamily' : 'sortGiven';
+    const firstRow = new Map();
     for (const c of list) {
-      const first = ([...(c[key] || '')][0] || '#').toUpperCase();
+      const first = ([...(c[key] || '').normalize('NFD')][0] || '#').toUpperCase();
       const l = /\p{L}/u.test(first) ? first : '#';
       const r = row(c, i++);
-      if (l !== letter && list.length > 12) { letter = l; r.dataset.letter = l; r.classList.add('lettered'); }
+      if (!firstRow.has(l)) {
+        firstRow.set(l, r);
+        if (list.length > 12) { r.dataset.letter = l; r.classList.add('lettered'); }
+      }
       add(body, r);
     }
+    if (list.length > 12) jump = jumpStrip(firstRow);
   }
+  return [head, jump, body];
   return [head, body];
 }
 
