@@ -1,0 +1,1140 @@
+//! All SQL: schema, upgrades and every query.
+//!
+//! One rule runs through the card functions: anything that changes an
+//! address book goes through `put_card` / `delete_card`, which bump the
+//! book's revision (what sync clients compare), keep the previous version in
+//! `history`, and move deletions to `trash`.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
+
+use crate::contact;
+use crate::vcard;
+
+const SCHEMA_VERSION: i64 = 1;
+
+/// Earlier versions of one card kept for the "History" list.
+const HISTORY_PER_CARD: i64 = 25;
+
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+pub fn open(path: &Path) -> Result<Connection> {
+    let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+pub fn open_memory() -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    migrate(&conn).unwrap();
+    conn
+}
+
+/// Upgrades the database in place, one numbered step at a time. Steps only
+/// add; they never drop or rewrite contact data.
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > SCHEMA_VERSION {
+        bail!("the database was written by a newer Davit (schema {version}); refusing to open it");
+    }
+    if version < 1 {
+        conn.execute_batch(
+            "BEGIN;
+            CREATE TABLE users(
+                id INTEGER PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE,
+                display_name TEXT NOT NULL DEFAULT '',
+                password_hash TEXT NOT NULL,
+                is_admin INTEGER NOT NULL DEFAULT 0,
+                totp_secret TEXT,
+                totp_enabled INTEGER NOT NULL DEFAULT 0,
+                totp_last_step INTEGER NOT NULL DEFAULT 0,
+                recovery TEXT NOT NULL DEFAULT '',
+                settings TEXT NOT NULL DEFAULT '{}',
+                created INTEGER NOT NULL
+            );
+            CREATE TABLE sessions(
+                id INTEGER PRIMARY KEY,
+                token_hash TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                expires INTEGER NOT NULL,
+                ip TEXT NOT NULL DEFAULT '',
+                agent TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE app_passwords(
+                id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                created INTEGER NOT NULL,
+                last_used INTEGER,
+                last_ip TEXT NOT NULL DEFAULT '',
+                last_agent TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE addressbooks(
+                id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                slug TEXT NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                rev INTEGER NOT NULL DEFAULT 1,
+                created INTEGER NOT NULL,
+                UNIQUE(user_id, slug)
+            );
+            CREATE TABLE cards(
+                id INTEGER PRIMARY KEY,
+                book_id INTEGER NOT NULL REFERENCES addressbooks(id) ON DELETE CASCADE,
+                href TEXT NOT NULL,
+                uid TEXT NOT NULL,
+                etag TEXT NOT NULL,
+                vcard TEXT NOT NULL,
+                is_group INTEGER NOT NULL DEFAULT 0,
+                name TEXT NOT NULL DEFAULT '',
+                sort_given TEXT NOT NULL DEFAULT '',
+                sort_family TEXT NOT NULL DEFAULT '',
+                org TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                emails TEXT NOT NULL DEFAULT '',
+                phones TEXT NOT NULL DEFAULT '',
+                labels TEXT NOT NULL DEFAULT '',
+                starred INTEGER NOT NULL DEFAULT 0,
+                has_photo INTEGER NOT NULL DEFAULT 0,
+                search TEXT NOT NULL DEFAULT '',
+                rev INTEGER NOT NULL,
+                created INTEGER NOT NULL,
+                modified INTEGER NOT NULL,
+                UNIQUE(book_id, href)
+            );
+            CREATE INDEX cards_uid ON cards(book_id, uid);
+            CREATE INDEX cards_rev ON cards(book_id, rev);
+            CREATE TABLE tombstones(
+                book_id INTEGER NOT NULL REFERENCES addressbooks(id) ON DELETE CASCADE,
+                href TEXT NOT NULL,
+                rev INTEGER NOT NULL,
+                PRIMARY KEY(book_id, href)
+            );
+            CREATE TABLE trash(
+                id INTEGER PRIMARY KEY,
+                book_id INTEGER NOT NULL REFERENCES addressbooks(id) ON DELETE CASCADE,
+                href TEXT NOT NULL,
+                uid TEXT NOT NULL,
+                name TEXT NOT NULL,
+                vcard TEXT NOT NULL,
+                deleted INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE history(
+                id INTEGER PRIMARY KEY,
+                book_id INTEGER NOT NULL REFERENCES addressbooks(id) ON DELETE CASCADE,
+                uid TEXT NOT NULL,
+                name TEXT NOT NULL,
+                vcard TEXT NOT NULL,
+                saved INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX history_uid ON history(book_id, uid);
+            CREATE TABLE labels(
+                book_id INTEGER NOT NULL REFERENCES addressbooks(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                PRIMARY KEY(book_id, name)
+            );
+            CREATE TABLE audit(
+                id INTEGER PRIMARY KEY,
+                ts INTEGER NOT NULL,
+                user_id INTEGER,
+                username TEXT NOT NULL DEFAULT '',
+                ip TEXT NOT NULL DEFAULT '',
+                agent TEXT NOT NULL DEFAULT '',
+                action TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            PRAGMA user_version = 1;
+            COMMIT;",
+        )?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- users
+
+#[derive(Debug, Clone)]
+pub struct User {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub password_hash: String,
+    pub is_admin: bool,
+    pub totp_secret: Option<String>,
+    pub totp_enabled: bool,
+    pub totp_last_step: i64,
+    pub recovery: String,
+    pub settings: String,
+}
+
+const USER_COLS: &str =
+    "id, username, display_name, password_hash, is_admin, totp_secret, totp_enabled, totp_last_step, recovery, settings";
+
+fn user_row(r: &Row) -> rusqlite::Result<User> {
+    Ok(User {
+        id: r.get(0)?,
+        username: r.get(1)?,
+        display_name: r.get(2)?,
+        password_hash: r.get(3)?,
+        is_admin: r.get(4)?,
+        totp_secret: r.get(5)?,
+        totp_enabled: r.get(6)?,
+        totp_last_step: r.get(7)?,
+        recovery: r.get(8)?,
+        settings: r.get(9)?,
+    })
+}
+
+pub fn user_by_name(conn: &Connection, username: &str) -> Result<Option<User>> {
+    Ok(conn
+        .query_row(&format!("SELECT {USER_COLS} FROM users WHERE username = ?1"), [username], user_row)
+        .optional()?)
+}
+
+pub fn user_by_id(conn: &Connection, id: i64) -> Result<Option<User>> {
+    Ok(conn.query_row(&format!("SELECT {USER_COLS} FROM users WHERE id = ?1"), [id], user_row).optional()?)
+}
+
+pub fn users(conn: &Connection) -> Result<Vec<User>> {
+    let mut st = conn.prepare(&format!("SELECT {USER_COLS} FROM users ORDER BY username"))?;
+    let rows = st.query_map([], user_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// User names become part of sync URLs, so they stay simple.
+pub fn valid_username(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
+        && !name.starts_with('.')
+}
+
+/// Creates the account and its first address book. The first account is the
+/// administrator.
+pub fn create_user(conn: &Connection, username: &str, password_hash: &str, admin: bool) -> Result<i64> {
+    if !valid_username(username) {
+        bail!("user names use a-z, 0-9, '-', '_' and '.', up to 32 characters");
+    }
+    let tx = conn.unchecked_transaction()?;
+    let first: bool = tx.query_row("SELECT COUNT(*) = 0 FROM users", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO users(username, display_name, password_hash, is_admin, created) VALUES (?1, ?1, ?2, ?3, ?4)",
+        params![username, password_hash, admin || first, now()],
+    )
+    .context("that user name is taken")?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO addressbooks(user_id, slug, name, created) VALUES (?1, 'contacts', 'Contacts', ?2)",
+        params![id, now()],
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+
+pub fn set_password(conn: &Connection, user_id: i64, hash: &str) -> Result<()> {
+    conn.execute("UPDATE users SET password_hash = ?2 WHERE id = ?1", params![user_id, hash])?;
+    Ok(())
+}
+
+pub fn set_totp(conn: &Connection, user_id: i64, secret: Option<&str>, enabled: bool, recovery: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE users SET totp_secret = ?2, totp_enabled = ?3, recovery = ?4, totp_last_step = 0 WHERE id = ?1",
+        params![user_id, secret, enabled, recovery],
+    )?;
+    Ok(())
+}
+
+pub fn set_totp_step(conn: &Connection, user_id: i64, step: i64) -> Result<()> {
+    conn.execute("UPDATE users SET totp_last_step = ?2 WHERE id = ?1", params![user_id, step])?;
+    Ok(())
+}
+
+pub fn set_recovery(conn: &Connection, user_id: i64, recovery: &str) -> Result<()> {
+    conn.execute("UPDATE users SET recovery = ?2 WHERE id = ?1", params![user_id, recovery])?;
+    Ok(())
+}
+
+pub fn set_profile(conn: &Connection, user_id: i64, display_name: &str, settings: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE users SET display_name = ?2, settings = ?3 WHERE id = ?1",
+        params![user_id, display_name, settings],
+    )?;
+    Ok(())
+}
+
+// ------------------------------------------------------------- sessions
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: i64,
+    #[serde(skip)]
+    pub user_id: i64,
+    pub created: i64,
+    pub last_seen: i64,
+    #[serde(skip)]
+    pub expires: i64,
+    pub ip: String,
+    pub agent: String,
+}
+
+fn session_row(r: &Row) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: r.get(0)?,
+        user_id: r.get(1)?,
+        created: r.get(2)?,
+        last_seen: r.get(3)?,
+        expires: r.get(4)?,
+        ip: r.get(5)?,
+        agent: r.get(6)?,
+    })
+}
+
+pub fn create_session(conn: &Connection, user_id: i64, token_hash: &str, ttl: i64, ip: &str, agent: &str) -> Result<()> {
+    let t = now();
+    conn.execute(
+        "INSERT INTO sessions(token_hash, user_id, created, last_seen, expires, ip, agent) VALUES (?1,?2,?3,?3,?4,?5,?6)",
+        params![token_hash, user_id, t, t + ttl, ip, clip(agent)],
+    )?;
+    Ok(())
+}
+
+/// Finds a live session and slides its expiry forward.
+pub fn session_by_token(conn: &Connection, token_hash: &str, ttl: i64, ip: &str) -> Result<Option<Session>> {
+    let t = now();
+    let found = conn
+        .query_row(
+            "SELECT id, user_id, created, last_seen, expires, ip, agent FROM sessions WHERE token_hash = ?1 AND expires > ?2",
+            params![token_hash, t],
+            session_row,
+        )
+        .optional()?;
+    if let Some(s) = &found
+        && (t - s.last_seen > 300 || s.ip != ip)
+    {
+        conn.execute(
+            "UPDATE sessions SET last_seen = ?2, expires = ?3, ip = ?4 WHERE id = ?1",
+            params![s.id, t, t + ttl, ip],
+        )?;
+    }
+    Ok(found)
+}
+
+pub fn sessions_for(conn: &Connection, user_id: i64) -> Result<Vec<Session>> {
+    let mut st = conn.prepare(
+        "SELECT id, user_id, created, last_seen, expires, ip, agent FROM sessions WHERE user_id = ?1 AND expires > ?2 ORDER BY last_seen DESC",
+    )?;
+    let rows = st.query_map(params![user_id, now()], session_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn delete_session(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM sessions WHERE id = ?1 AND user_id = ?2", params![id, user_id])?;
+    Ok(())
+}
+
+/// Signs the account out everywhere, optionally sparing one session.
+pub fn delete_sessions(conn: &Connection, user_id: i64, except: Option<i64>) -> Result<()> {
+    conn.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND id IS NOT ?2",
+        params![user_id, except],
+    )?;
+    Ok(())
+}
+
+// -------------------------------------------------------- app passwords
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPassword {
+    pub id: i64,
+    pub label: String,
+    pub created: i64,
+    pub last_used: Option<i64>,
+    pub last_ip: String,
+    pub last_agent: String,
+}
+
+pub fn create_app_password(conn: &Connection, user_id: i64, label: &str, token_hash: &str) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO app_passwords(user_id, label, token_hash, created) VALUES (?1, ?2, ?3, ?4)",
+        params![user_id, label, token_hash, now()],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn app_passwords(conn: &Connection, user_id: i64) -> Result<Vec<AppPassword>> {
+    let mut st = conn.prepare(
+        "SELECT id, label, created, last_used, last_ip, last_agent FROM app_passwords WHERE user_id = ?1 ORDER BY created",
+    )?;
+    let rows = st
+        .query_map([user_id], |r| {
+            Ok(AppPassword {
+                id: r.get(0)?,
+                label: r.get(1)?,
+                created: r.get(2)?,
+                last_used: r.get(3)?,
+                last_ip: r.get(4)?,
+                last_agent: r.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Checks a sync password. On a match, notes when and from where it was used
+/// (at most once a minute, to keep sync requests from writing constantly).
+pub fn use_app_password(conn: &Connection, user_id: i64, token_hash: &str, ip: &str, agent: &str) -> Result<Option<i64>> {
+    let found: Option<(i64, Option<i64>, String)> = conn
+        .query_row(
+            "SELECT id, last_used, last_ip FROM app_passwords WHERE user_id = ?1 AND token_hash = ?2",
+            params![user_id, token_hash],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, last, last_ip)) = found else { return Ok(None) };
+    let t = now();
+    if last.is_none_or(|l| t - l > 60) || last_ip != ip {
+        conn.execute(
+            "UPDATE app_passwords SET last_used = ?2, last_ip = ?3, last_agent = ?4 WHERE id = ?1",
+            params![id, t, ip, clip(agent)],
+        )?;
+    }
+    Ok(Some(id))
+}
+
+pub fn delete_app_password(conn: &Connection, user_id: i64, id: i64) -> Result<bool> {
+    Ok(conn.execute("DELETE FROM app_passwords WHERE id = ?1 AND user_id = ?2", params![id, user_id])? > 0)
+}
+
+// ---------------------------------------------------------------- audit
+
+#[derive(Debug, Serialize)]
+pub struct AuditRow {
+    pub ts: i64,
+    pub username: String,
+    pub ip: String,
+    pub agent: String,
+    pub action: String,
+    pub detail: String,
+}
+
+fn clip(s: &str) -> String {
+    s.chars().take(200).collect()
+}
+
+pub fn audit(conn: &Connection, user: Option<(i64, &str)>, ip: &str, agent: &str, action: &str, detail: &str) {
+    let (id, name) = user.map_or((None, ""), |(i, n)| (Some(i), n));
+    let res = conn.execute(
+        "INSERT INTO audit(ts, user_id, username, ip, agent, action, detail) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![now(), id, clip(name), ip, clip(agent), action, clip(detail)],
+    );
+    if let Err(e) = res {
+        tracing::error!("could not write the audit log: {e}");
+    }
+}
+
+/// The account's own entries; an administrator also sees sign-in attempts
+/// that named no valid account.
+pub fn audit_for(conn: &Connection, user: &User, limit: i64) -> Result<Vec<AuditRow>> {
+    let mut st = conn.prepare(
+        "SELECT ts, username, ip, agent, action, detail FROM audit
+         WHERE user_id = ?1 OR (?2 AND user_id IS NULL) ORDER BY id DESC LIMIT ?3",
+    )?;
+    let rows = st
+        .query_map(params![user.id, user.is_admin, limit], |r| {
+            Ok(AuditRow {
+                ts: r.get(0)?,
+                username: r.get(1)?,
+                ip: r.get(2)?,
+                agent: r.get(3)?,
+                action: r.get(4)?,
+                detail: r.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+// ---------------------------------------------------------------- books
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Book {
+    pub id: i64,
+    #[serde(skip)]
+    pub user_id: i64,
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub rev: i64,
+}
+
+fn book_row(r: &Row) -> rusqlite::Result<Book> {
+    Ok(Book {
+        id: r.get(0)?,
+        user_id: r.get(1)?,
+        slug: r.get(2)?,
+        name: r.get(3)?,
+        description: r.get(4)?,
+        rev: r.get(5)?,
+    })
+}
+
+const BOOK_COLS: &str = "id, user_id, slug, name, description, rev";
+
+pub fn books(conn: &Connection, user_id: i64) -> Result<Vec<Book>> {
+    let mut st = conn.prepare(&format!("SELECT {BOOK_COLS} FROM addressbooks WHERE user_id = ?1 ORDER BY id"))?;
+    let rows = st.query_map([user_id], book_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn book_by_slug(conn: &Connection, user_id: i64, slug: &str) -> Result<Option<Book>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {BOOK_COLS} FROM addressbooks WHERE user_id = ?1 AND slug = ?2"),
+            params![user_id, slug],
+            book_row,
+        )
+        .optional()?)
+}
+
+/// A book by id, only if it belongs to `user_id`.
+pub fn book(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Book>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {BOOK_COLS} FROM addressbooks WHERE id = ?1 AND user_id = ?2"),
+            params![id, user_id],
+            book_row,
+        )
+        .optional()?)
+}
+
+pub fn valid_slug(slug: &str) -> bool {
+    (1..=64).contains(&slug.len())
+        && slug.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !slug.starts_with('.')
+}
+
+/// Turns a display name into a URL part: `Work friends` → `work-friends`.
+pub fn slugify(name: &str) -> String {
+    let mut s = String::new();
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() {
+            s.push(c.to_ascii_lowercase());
+        } else if !s.ends_with('-') && !s.is_empty() {
+            s.push('-');
+        }
+    }
+    let s = s.trim_matches('-').chars().take(48).collect::<String>();
+    if s.is_empty() { "book".into() } else { s }
+}
+
+pub fn create_book(conn: &Connection, user_id: i64, slug: &str, name: &str, description: &str) -> Result<Book> {
+    if !valid_slug(slug) {
+        bail!("invalid address book name");
+    }
+    conn.execute(
+        "INSERT INTO addressbooks(user_id, slug, name, description, created) VALUES (?1,?2,?3,?4,?5)",
+        params![user_id, slug, name, description, now()],
+    )
+    .context("an address book with that name exists")?;
+    Ok(book_by_slug(conn, user_id, slug)?.expect("just inserted"))
+}
+
+/// Like `create_book`, picking a free slug from the display name.
+pub fn create_book_named(conn: &Connection, user_id: i64, name: &str) -> Result<Book> {
+    let base = slugify(name);
+    let mut slug = base.clone();
+    let mut n = 2;
+    while book_by_slug(conn, user_id, &slug)?.is_some() {
+        slug = format!("{base}-{n}");
+        n += 1;
+    }
+    create_book(conn, user_id, &slug, name, "")
+}
+
+pub fn update_book(conn: &Connection, id: i64, name: Option<&str>, description: Option<&str>) -> Result<()> {
+    // The revision moves so clients notice the changed properties.
+    conn.execute(
+        "UPDATE addressbooks SET name = COALESCE(?2, name), description = COALESCE(?3, description), rev = rev + 1 WHERE id = ?1",
+        params![id, name, description],
+    )?;
+    Ok(())
+}
+
+/// Removes an address book. Its contacts go to nowhere recoverable, so
+/// callers only allow this on an empty book.
+pub fn delete_book(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM addressbooks WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn card_count(conn: &Connection, book_id: i64) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM cards WHERE book_id = ?1", [book_id], |r| r.get(0))?)
+}
+
+fn bump(conn: &Connection, book_id: i64) -> Result<i64> {
+    conn.execute("UPDATE addressbooks SET rev = rev + 1 WHERE id = ?1", [book_id])?;
+    Ok(conn.query_row("SELECT rev FROM addressbooks WHERE id = ?1", [book_id], |r| r.get(0))?)
+}
+
+// ---------------------------------------------------------------- cards
+
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub id: i64,
+    pub book_id: i64,
+    pub href: String,
+    pub uid: String,
+    pub etag: String,
+    pub vcard: String,
+    pub is_group: bool,
+    pub name: String,
+    pub modified: i64,
+}
+
+const CARD_COLS: &str = "id, book_id, href, uid, etag, vcard, is_group, name, modified";
+
+fn card_row(r: &Row) -> rusqlite::Result<Card> {
+    Ok(Card {
+        id: r.get(0)?,
+        book_id: r.get(1)?,
+        href: r.get(2)?,
+        uid: r.get(3)?,
+        etag: r.get(4)?,
+        vcard: r.get(5)?,
+        is_group: r.get(6)?,
+        name: r.get(7)?,
+        modified: r.get(8)?,
+    })
+}
+
+pub fn card_by_href(conn: &Connection, book_id: i64, href: &str) -> Result<Option<Card>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {CARD_COLS} FROM cards WHERE book_id = ?1 AND href = ?2"),
+            params![book_id, href],
+            card_row,
+        )
+        .optional()?)
+}
+
+pub fn card_by_uid(conn: &Connection, book_id: i64, uid: &str) -> Result<Option<Card>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {CARD_COLS} FROM cards WHERE book_id = ?1 AND uid = ?2"),
+            params![book_id, uid],
+            card_row,
+        )
+        .optional()?)
+}
+
+/// A card by id, only if its book belongs to `user_id`.
+pub fn card(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Card>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {CARD_COLS} FROM cards WHERE id = ?1
+                 AND book_id IN (SELECT id FROM addressbooks WHERE user_id = ?2)"
+            ),
+            params![id, user_id],
+            card_row,
+        )
+        .optional()?)
+}
+
+pub fn cards(conn: &Connection, book_id: i64) -> Result<Vec<Card>> {
+    let mut st = conn.prepare(&format!("SELECT {CARD_COLS} FROM cards WHERE book_id = ?1 ORDER BY id"))?;
+    let rows = st.query_map([book_id], card_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn group_cards(conn: &Connection, book_id: i64) -> Result<Vec<Card>> {
+    let mut st =
+        conn.prepare(&format!("SELECT {CARD_COLS} FROM cards WHERE book_id = ?1 AND is_group = 1 ORDER BY id"))?;
+    let rows = st.query_map([book_id], card_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// What a sync client needs to know about a card without its text.
+#[derive(Debug, Clone)]
+pub struct CardMeta {
+    pub href: String,
+    pub etag: String,
+    pub size: i64,
+    pub modified: i64,
+}
+
+fn meta_row(r: &Row) -> rusqlite::Result<CardMeta> {
+    Ok(CardMeta {
+        href: r.get(0)?,
+        etag: r.get(1)?,
+        size: r.get(2)?,
+        modified: r.get(3)?,
+    })
+}
+
+pub fn card_metas(conn: &Connection, book_id: i64) -> Result<Vec<CardMeta>> {
+    let mut st =
+        conn.prepare("SELECT href, etag, LENGTH(CAST(vcard AS BLOB)), modified FROM cards WHERE book_id = ?1 ORDER BY id")?;
+    let rows = st.query_map([book_id], meta_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Cards changed and hrefs deleted after revision `since`.
+pub fn changes_since(conn: &Connection, book_id: i64, since: i64) -> Result<(Vec<CardMeta>, Vec<String>)> {
+    let mut st = conn.prepare(
+        "SELECT href, etag, LENGTH(CAST(vcard AS BLOB)), modified FROM cards WHERE book_id = ?1 AND rev > ?2 ORDER BY id",
+    )?;
+    let changed = st.query_map(params![book_id, since], meta_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut st = conn.prepare("SELECT href FROM tombstones WHERE book_id = ?1 AND rev > ?2 ORDER BY rev")?;
+    let deleted = st.query_map(params![book_id, since], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok((changed, deleted))
+}
+
+/// One row of the contact list.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub id: i64,
+    #[serde(skip)]
+    pub uid: String,
+    pub etag: String,
+    pub name: String,
+    pub sort_given: String,
+    pub sort_family: String,
+    pub org: String,
+    pub title: String,
+    pub emails: Vec<String>,
+    pub phones: Vec<String>,
+    pub labels: Vec<String>,
+    pub starred: bool,
+    pub has_photo: bool,
+    pub search: String,
+    pub modified: i64,
+}
+
+fn lines(s: &str) -> Vec<String> {
+    s.split('\n').filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
+
+pub fn summaries(conn: &Connection, book_id: i64) -> Result<Vec<Summary>> {
+    let mut st = conn.prepare(
+        "SELECT id, uid, etag, name, sort_given, sort_family, org, title, emails, phones, labels, starred, has_photo, search, modified
+         FROM cards WHERE book_id = ?1 AND is_group = 0",
+    )?;
+    let rows = st
+        .query_map([book_id], |r| {
+            Ok(Summary {
+                id: r.get(0)?,
+                uid: r.get(1)?,
+                etag: r.get(2)?,
+                name: r.get(3)?,
+                sort_given: r.get(4)?,
+                sort_family: r.get(5)?,
+                org: r.get(6)?,
+                title: r.get(7)?,
+                emails: lines(&r.get::<_, String>(8)?),
+                phones: lines(&r.get::<_, String>(9)?),
+                labels: lines(&r.get::<_, String>(10)?),
+                starred: r.get(11)?,
+                has_photo: r.get(12)?,
+                search: r.get(13)?,
+                modified: r.get(14)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+#[derive(Debug)]
+pub enum PutError {
+    /// Not a readable vCard.
+    Invalid(String),
+    /// Another card in the book has this UID; holds that card's href.
+    UidConflict(String),
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Display for PutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(m) => write!(f, "not a valid vCard: {m}"),
+            Self::UidConflict(h) => write!(f, "another contact ({h}) has the same UID"),
+            Self::Other(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: Into<anyhow::Error>> From<E> for PutError {
+    fn from(e: E) -> Self {
+        Self::Other(e.into())
+    }
+}
+
+#[derive(Debug)]
+pub struct Put {
+    pub id: i64,
+    pub etag: String,
+    pub created: bool,
+    /// False when the stored text differs from what was sent (a UID had to
+    /// be added), so the client must fetch it again.
+    pub verbatim: bool,
+}
+
+pub fn valid_href(href: &str) -> bool {
+    (1..=255).contains(&href.len()) && !href.contains(['/', '\\', '\0']) && href != "." && href != ".."
+}
+
+/// Stores a card under `href`, creating or replacing it. The text is kept
+/// exactly as given. `source` says who made the change (shown in history).
+pub fn put_card(conn: &Connection, book_id: i64, href: &str, text: &str, source: &str) -> Result<Put, PutError> {
+    if !valid_href(href) {
+        return Err(PutError::Invalid("bad file name".into()));
+    }
+    let mut card = vcard::parse_one(text).map_err(|e| PutError::Invalid(e.0))?;
+    let mut stored = std::borrow::Cow::Borrowed(text);
+    let mut verbatim = true;
+    if card.uid().is_none() {
+        card.props.push(vcard::Prop::new("UID", uuid::Uuid::new_v4().to_string()));
+        stored = std::borrow::Cow::Owned(card.to_text());
+        verbatim = false;
+    }
+    let idx = contact::index(&card);
+    let etag = vcard::etag(&stored);
+    let tx = conn.unchecked_transaction()?;
+    let clash: Option<String> = tx
+        .query_row(
+            "SELECT href FROM cards WHERE book_id = ?1 AND uid = ?2 AND href <> ?3",
+            params![book_id, idx.uid, href],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(other) = clash {
+        return Err(PutError::UidConflict(other));
+    }
+    let existing = card_by_href(&tx, book_id, href)?;
+    if let Some(old) = &existing
+        && old.vcard == *stored
+    {
+        // Saving identical text is not a change: no new revision, no history.
+        return Ok(Put { id: old.id, etag: old.etag.clone(), created: false, verbatim });
+    }
+    let rev = bump(&tx, book_id)?;
+    let t = now();
+    let id = if let Some(old) = &existing {
+        remember(&tx, book_id, &old.uid, &old.name, &old.vcard, source)?;
+        tx.execute(
+            "UPDATE cards SET uid=?2, etag=?3, vcard=?4, is_group=?5, name=?6, sort_given=?7, sort_family=?8, org=?9,
+             title=?10, emails=?11, phones=?12, labels=?13, starred=?14, has_photo=?15, search=?16, rev=?17, modified=?18
+             WHERE id=?1",
+            params![
+                old.id, idx.uid, etag, &*stored, idx.is_group, idx.name, idx.sort_given, idx.sort_family, idx.org,
+                idx.title, idx.emails, idx.phones, idx.labels, idx.starred, idx.has_photo, idx.search, rev, t
+            ],
+        )?;
+        old.id
+    } else {
+        tx.execute(
+            "INSERT INTO cards(book_id, href, uid, etag, vcard, is_group, name, sort_given, sort_family, org, title,
+             emails, phones, labels, starred, has_photo, search, rev, created, modified)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?19)",
+            params![
+                book_id, href, idx.uid, etag, &*stored, idx.is_group, idx.name, idx.sort_given, idx.sort_family,
+                idx.org, idx.title, idx.emails, idx.phones, idx.labels, idx.starred, idx.has_photo, idx.search, rev, t
+            ],
+        )?;
+        tx.last_insert_rowid()
+    };
+    tx.execute("DELETE FROM tombstones WHERE book_id = ?1 AND href = ?2", params![book_id, href])?;
+    tx.commit()?;
+    Ok(Put { id, etag, created: existing.is_none(), verbatim })
+}
+
+/// Keeps the outgoing version of a card, trimming the list per card.
+fn remember(conn: &Connection, book_id: i64, uid: &str, name: &str, text: &str, source: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO history(book_id, uid, name, vcard, saved, source) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![book_id, uid, name, text, now(), source],
+    )?;
+    conn.execute(
+        "DELETE FROM history WHERE book_id = ?1 AND uid = ?2 AND id NOT IN
+         (SELECT id FROM history WHERE book_id = ?1 AND uid = ?2 ORDER BY id DESC LIMIT ?3)",
+        params![book_id, uid, HISTORY_PER_CARD],
+    )?;
+    Ok(())
+}
+
+/// Moves a card to the trash and leaves a tombstone for sync clients.
+pub fn delete_card(conn: &Connection, book_id: i64, href: &str, source: &str) -> Result<bool> {
+    let tx = conn.unchecked_transaction()?;
+    let Some(card) = card_by_href(&tx, book_id, href)? else { return Ok(false) };
+    let rev = bump(&tx, book_id)?;
+    tx.execute(
+        "INSERT INTO trash(book_id, href, uid, name, vcard, deleted, source) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![book_id, href, card.uid, card.name, card.vcard, now(), source],
+    )?;
+    tx.execute("DELETE FROM cards WHERE id = ?1", [card.id])?;
+    tx.execute(
+        "INSERT INTO tombstones(book_id, href, rev) VALUES (?1,?2,?3)
+         ON CONFLICT(book_id, href) DO UPDATE SET rev = excluded.rev",
+        params![book_id, href, rev],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
+// ---------------------------------------------------------------- trash
+
+#[derive(Debug, Serialize)]
+pub struct TrashRow {
+    pub id: i64,
+    pub name: String,
+    pub deleted: i64,
+    pub source: String,
+    #[serde(skip)]
+    pub href: String,
+    #[serde(skip)]
+    pub uid: String,
+    #[serde(skip)]
+    pub vcard: String,
+}
+
+pub fn trash(conn: &Connection, book_id: i64) -> Result<Vec<TrashRow>> {
+    let mut st = conn.prepare(
+        "SELECT id, name, deleted, source, href, uid, vcard FROM trash WHERE book_id = ?1 ORDER BY deleted DESC, id DESC",
+    )?;
+    let rows = st
+        .query_map([book_id], |r| {
+            Ok(TrashRow {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                deleted: r.get(2)?,
+                source: r.get(3)?,
+                href: r.get(4)?,
+                uid: r.get(5)?,
+                vcard: r.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Puts a trashed card back. If its file name or UID has been reused since,
+/// it returns under a new name rather than overwriting anything.
+pub fn restore_trash(conn: &Connection, book_id: i64, trash_id: i64) -> Result<Option<i64>> {
+    let row = trash(conn, book_id)?.into_iter().find(|t| t.id == trash_id);
+    let Some(row) = row else { return Ok(None) };
+    let mut href = row.href.clone();
+    let mut text = row.vcard.clone();
+    if card_by_href(conn, book_id, &href)?.is_some() {
+        href = format!("{}.vcf", uuid::Uuid::new_v4());
+    }
+    if card_by_uid(conn, book_id, &row.uid)?.is_some() {
+        let mut card = vcard::parse_one(&text).map_err(|e| anyhow::anyhow!(e.0))?;
+        card.set_single("UID", Some(uuid::Uuid::new_v4().to_string()));
+        text = card.to_text();
+    }
+    let put = put_card(conn, book_id, &href, &text, "restored from trash").map_err(|e| anyhow::anyhow!("{e}"))?;
+    conn.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
+    Ok(Some(put.id))
+}
+
+pub fn purge_trash(conn: &Connection, book_id: i64, ids: &[i64]) -> Result<usize> {
+    let mut n = 0;
+    for id in ids {
+        n += conn.execute("DELETE FROM trash WHERE id = ?1 AND book_id = ?2", params![id, book_id])?;
+    }
+    Ok(n)
+}
+
+/// Housekeeping: empties trash older than `trash_days`, expired sessions and
+/// audit entries older than a year.
+pub fn tidy(conn: &Connection, trash_days: i64) -> Result<()> {
+    let t = now();
+    if trash_days > 0 {
+        conn.execute("DELETE FROM trash WHERE deleted < ?1", [t - trash_days * 86400])?;
+    }
+    conn.execute("DELETE FROM sessions WHERE expires < ?1", [t])?;
+    conn.execute("DELETE FROM audit WHERE ts < ?1", [t - 365 * 86400])?;
+    Ok(())
+}
+
+// -------------------------------------------------------------- history
+
+#[derive(Debug, Serialize)]
+pub struct HistoryRow {
+    pub id: i64,
+    pub name: String,
+    pub saved: i64,
+    pub source: String,
+    #[serde(skip)]
+    pub book_id: i64,
+    #[serde(skip)]
+    pub uid: String,
+    #[serde(skip)]
+    pub vcard: String,
+}
+
+fn history_row(r: &Row) -> rusqlite::Result<HistoryRow> {
+    Ok(HistoryRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        saved: r.get(2)?,
+        source: r.get(3)?,
+        book_id: r.get(4)?,
+        uid: r.get(5)?,
+        vcard: r.get(6)?,
+    })
+}
+
+pub fn history(conn: &Connection, book_id: i64, uid: &str) -> Result<Vec<HistoryRow>> {
+    let mut st = conn.prepare(
+        "SELECT id, name, saved, source, book_id, uid, vcard FROM history WHERE book_id = ?1 AND uid = ?2 ORDER BY id DESC",
+    )?;
+    let rows = st.query_map(params![book_id, uid], history_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn history_entry(conn: &Connection, user_id: i64, id: i64) -> Result<Option<HistoryRow>> {
+    Ok(conn
+        .query_row(
+            "SELECT id, name, saved, source, book_id, uid, vcard FROM history WHERE id = ?1
+             AND book_id IN (SELECT id FROM addressbooks WHERE user_id = ?2)",
+            params![id, user_id],
+            history_row,
+        )
+        .optional()?)
+}
+
+// --------------------------------------------------------------- labels
+
+/// Labels created in the web UI that no contact carries yet.
+pub fn empty_labels(conn: &Connection, book_id: i64) -> Result<Vec<String>> {
+    let mut st = conn.prepare("SELECT name FROM labels WHERE book_id = ?1 ORDER BY name")?;
+    let rows = st.query_map([book_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(rows)
+}
+
+pub fn add_label(conn: &Connection, book_id: i64, name: &str) -> Result<()> {
+    conn.execute("INSERT OR IGNORE INTO labels(book_id, name) VALUES (?1, ?2)", params![book_id, name])?;
+    Ok(())
+}
+
+pub fn remove_label(conn: &Connection, book_id: i64, name: &str) -> Result<()> {
+    conn.execute("DELETE FROM labels WHERE book_id = ?1 AND name = ?2 COLLATE NOCASE", params![book_id, name])?;
+    Ok(())
+}
+
+// ----------------------------------------------------------------- meta
+
+pub fn meta(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+}
+
+pub fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(uid: &str, name: &str) -> String {
+        format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:{name}\r\nN:{name};;;;\r\nEND:VCARD\r\n")
+    }
+
+    fn setup() -> (Connection, i64) {
+        let conn = open_memory();
+        let user = create_user(&conn, "ada", "hash", false).unwrap();
+        let book = books(&conn, user).unwrap().remove(0);
+        (conn, book.id)
+    }
+
+    #[test]
+    fn first_user_is_admin_and_gets_a_book() {
+        let (conn, _) = setup();
+        let u = user_by_name(&conn, "ada").unwrap().unwrap();
+        assert!(u.is_admin);
+        let second = create_user(&conn, "bob", "hash", false).unwrap();
+        assert!(!user_by_id(&conn, second).unwrap().unwrap().is_admin);
+        assert!(create_user(&conn, "Bad Name", "hash", false).is_err());
+        assert!(create_user(&conn, "ada", "hash", false).is_err());
+    }
+
+    #[test]
+    fn put_tracks_revisions_history_and_conflicts() {
+        let (conn, book) = setup();
+        let rev = |c: &Connection| c.query_row("SELECT rev FROM addressbooks WHERE id=?1", [book], |r| r.get::<_, i64>(0)).unwrap();
+        let start = rev(&conn);
+        let a = put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        assert!(a.created && a.verbatim);
+        assert_eq!(rev(&conn), start + 1);
+        // identical text: nothing happens
+        let same = put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        assert_eq!((same.created, rev(&conn)), (false, start + 1));
+        let b = put_card(&conn, book, "a.vcf", &card("u1", "Ada K"), "test").unwrap();
+        assert_ne!(a.etag, b.etag);
+        assert_eq!(history(&conn, book, "u1").unwrap().len(), 1);
+        assert!(matches!(put_card(&conn, book, "b.vcf", &card("u1", "Dup"), "test"), Err(PutError::UidConflict(h)) if h == "a.vcf"));
+        assert!(matches!(put_card(&conn, book, "c.vcf", "nope", "test"), Err(PutError::Invalid(_))));
+        assert!(matches!(put_card(&conn, book, "../c.vcf", &card("u9", "x"), "test"), Err(PutError::Invalid(_))));
+    }
+
+    #[test]
+    fn card_without_uid_gets_one() {
+        let (conn, book) = setup();
+        let p = put_card(&conn, book, "n.vcf", "BEGIN:VCARD\nVERSION:3.0\nFN:No Uid\nEND:VCARD\n", "test").unwrap();
+        assert!(!p.verbatim);
+        assert!(!card_by_href(&conn, book, "n.vcf").unwrap().unwrap().uid.is_empty());
+    }
+
+    #[test]
+    fn delete_goes_to_trash_and_restores() {
+        let (conn, book) = setup();
+        put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        let before = changes_since(&conn, book, 0).unwrap();
+        assert_eq!((before.0.len(), before.1.len()), (1, 0));
+        assert!(delete_card(&conn, book, "a.vcf", "test").unwrap());
+        assert!(!delete_card(&conn, book, "a.vcf", "test").unwrap());
+        let after = changes_since(&conn, book, 0).unwrap();
+        assert_eq!((after.0.len(), after.1), (0, vec!["a.vcf".to_string()]));
+        let t = trash(&conn, book).unwrap();
+        assert_eq!(t.len(), 1);
+        // the name was reused meanwhile: restore must not overwrite
+        put_card(&conn, book, "a.vcf", &card("u2", "Other"), "test").unwrap();
+        let id = restore_trash(&conn, book, t[0].id).unwrap().unwrap();
+        assert_eq!(cards(&conn, book).unwrap().len(), 2);
+        assert!(cards(&conn, book).unwrap().iter().any(|c| c.id == id && c.name == "Ada"));
+        assert!(trash(&conn, book).unwrap().is_empty());
+        assert!(changes_since(&conn, book, 0).unwrap().1.is_empty(), "tombstone cleared when the name is reused");
+    }
+
+    #[test]
+    fn slugs() {
+        assert_eq!(slugify("Work friends!"), "work-friends");
+        assert_eq!(slugify("¿?"), "book");
+        assert!(valid_slug("contacts") && !valid_slug("a/b") && !valid_slug(""));
+    }
+}
