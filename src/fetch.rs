@@ -129,4 +129,11 @@ mod tests {
         assert!(picture("https://[::1]/a.jpg").is_err());
         assert!(picture("https://localhost/a.jpg").is_err());
     }
+
+    #[test]
+    #[ignore = "needs the internet: cargo test -- --ignored"]
+    fn downloads_a_real_picture() {
+        let jpeg = picture("https://www.gstatic.com/webp/gallery/1.jpg").unwrap();
+        assert_eq!(photo::safe_type(&jpeg), Some("image/jpeg"));
+    }
 }
