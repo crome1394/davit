@@ -101,7 +101,9 @@ impl Prop {
         self.raw = None;
     }
 
-    fn write(&self, out: &mut String) {
+    /// Writes the property as one (folded) line: its original bytes if it
+    /// was not changed.
+    pub(crate) fn write(&self, out: &mut String) {
         if let Some(raw) = &self.raw {
             out.push_str(raw);
             out.push_str("\r\n");
@@ -469,6 +471,36 @@ pub fn parse_all(text: &str) -> Result<Vec<VCard>, ParseError> {
         return Err(ParseError("vCard is missing END:VCARD".into()));
     }
     Ok(cards)
+}
+
+/// Reads text as a plain list of properties, folded lines joined, each
+/// keeping its original bytes. This is the line format vCard shares with
+/// iCalendar; what the lines mean (`BEGIN`, `END`, nesting) is left to the
+/// caller. A line that is not a property is an error.
+pub fn content_lines(text: &str) -> Result<Vec<Prop>, ParseError> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let physical: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    let mut props = Vec::new();
+    let mut i = 0;
+    while i < physical.len() {
+        let first = physical[i];
+        i += 1;
+        if first.trim().is_empty() {
+            continue;
+        }
+        let mut logical = first.to_string();
+        let mut raw = first.to_string();
+        while i < physical.len() && physical[i].starts_with([' ', '\t']) {
+            logical.push_str(&physical[i][1..]);
+            raw.push_str("\r\n");
+            raw.push_str(physical[i]);
+            i += 1;
+        }
+        let mut prop = parse_line(&logical).ok_or_else(|| ParseError(format!("unreadable line: {}", clip(&logical))))?;
+        prop.raw = Some(raw);
+        props.push(prop);
+    }
+    Ok(props)
 }
 
 fn clip(s: &str) -> String {

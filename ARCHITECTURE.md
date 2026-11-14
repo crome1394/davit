@@ -32,6 +32,7 @@ browser ────────┘                           └────►
 | `src/guard.rs` | Per-request checks: allowed peers, host names, real client address, security headers |
 | `src/vcard.rs` | vCard text ⇄ list of properties; escaping, folding, vCard 2.1 upgrade |
 | `src/contact.rs` | Properties ⇄ the editor's fields (`View`); patching, merging, search index, photos |
+| `src/ical.rs` | iCalendar text: components, times and zones, where an event's repetitions fall (groundwork for calendars; not yet served) |
 | `src/labels.rs` | Labels across `CATEGORIES` and group cards |
 | `src/db.rs` | Schema, migrations, every SQL statement |
 | `src/dav.rs` | The CardDAV protocol |

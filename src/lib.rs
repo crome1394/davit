@@ -10,6 +10,7 @@ pub mod dav;
 pub mod db;
 pub mod fetch;
 pub mod guard;
+pub mod ical;
 pub mod labels;
 pub mod photo;
 pub mod serve;

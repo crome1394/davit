@@ -7,7 +7,7 @@ inside. This file covers how to work on it.
 
 ## What this is
 
-A self-hosted contacts server: CardDAV sync plus a web UI, a Rust (axum +
+A self-hosted contacts server (calendars are being added): CardDAV sync plus a web UI, a Rust (axum +
 SQLite) binary with a plain-JavaScript UI embedded. People keep their whole
 address book in it and sync it with phones, so **never losing or degrading a
 contact matters more than any feature**.
