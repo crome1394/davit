@@ -35,6 +35,12 @@ rewrite its groups.
 
 Contacts then appear in any contacts app on the phone.
 
+Davit offers vCard 3.0 only, the version every sync app reads (Apple's
+read nothing newer). DAVx5 learns this when it lists the server's address
+books: after an upgrade from a version that also offered 4.0, open the
+account in DAVx5 and choose **Refresh address book list** once. Contacts
+that were saved as 4.0 before can be converted under **Merge and fix**.
+
 ## Other clients
 
 | Client | Where |

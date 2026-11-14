@@ -13,11 +13,12 @@ export async function showMerge(main) {
   document.title = 'Merge and fix · Davit';
   main.className = 'main page';
   add(clear(main), h('p', { class: 'loading' }, 'Looking for duplicates…'));
-  let groups, linked;
+  let groups, linked, newFormat;
   try {
     if (!state.loaded) await loadContacts();
     groups = (await get(`${bookPath()}/duplicates`)).groups;
     linked = (await get(`${bookPath()}/photo-links`)).count;
+    newFormat = (await get(`${bookPath()}/vcard4`)).count;
   } catch (e) { return showError(e); }
   const dismissed = new Set(JSON.parse(localStorage.getItem(dismissedKey()) || '[]'));
   groups = groups.filter((g) => !dismissed.has(groupKey(g)));
@@ -33,6 +34,7 @@ export async function showMerge(main) {
     }, { kind: 'primary', icon: 'merge' }) : null);
   add(clear(main), head);
   if (linked) add(main, photoLinksCard(linked, again));
+  if (newFormat) add(main, formatCard(newFormat, again));
   if (!groups.length) {
     add(main, emptyState('check', 'No duplicates found', 'Contacts with the same name, or with similar names and a shared email address or phone number, are listed here so you can merge them.'));
     return;
@@ -84,6 +86,24 @@ function photoLinksCard(count, again) {
   }, { kind: 'primary', icon: 'download' });
   return h('section', { class: 'card fix-photos' },
     h('div', {}, h('strong', {}, `${count} contact${count === 1 ? ' has a photo that is' : 's have photos that are'} only a web link`), status, failures),
+    start);
+}
+
+// Contacts a phone saved in the newer vCard 4.0 format, which Apple devices
+// cannot read. Converting rewrites only what the two formats write
+// differently; the earlier version stays in each contact's history.
+function formatCard(count, again) {
+  const start = button('Convert', async () => {
+    start.disabled = true;
+    try {
+      const r = await post(`${bookPath()}/vcard4/convert`, {});
+      toast(`${r.converted} contact${r.converted === 1 ? '' : 's'} converted.`);
+    } catch (e) { showError(e); }
+    again();
+  }, { kind: 'primary', icon: 'sync' });
+  return h('section', { class: 'card fix-photos' },
+    h('div', {}, h('strong', {}, `${count} contact${count === 1 ? ' is' : 's are'} stored in the newer vCard 4.0 format`),
+      h('p', {}, 'Apple devices only read the older 3.0 format, which every other app reads too. Converting changes how a few details are written (photo, dates), not the details themselves, and each contact\'s History keeps the version from before. Phones pick up the change on their next sync.')),
     start);
 }
 

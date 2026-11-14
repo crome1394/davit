@@ -161,10 +161,11 @@ fn prop(state: &State, user: &db::User, res: &Res, ns: &str, name: &str) -> Opti
         (DAV, "principal-collection-set", _) => href("/dav/principals/".into()),
         (CARD, "addressbook-home-set", Res::Principal | Res::Root) => href(home_href(&user.username)),
         (CARD, "addressbook-description", Res::Book(b)) => esc(&b.description),
+        // Only 3.0 is offered, so clients that can write either (DAVx5)
+        // write the one every client can read (Apple's read nothing newer).
+        // A 4.0 card is still accepted and stored as sent.
         (CARD, "supported-address-data", Res::Book(_)) => {
-            "<C:address-data-type content-type=\"text/vcard\" version=\"3.0\"/>\
-             <C:address-data-type content-type=\"text/vcard\" version=\"4.0\"/>"
-                .into()
+            "<C:address-data-type content-type=\"text/vcard\" version=\"3.0\"/>".into()
         }
         (CARD, "max-resource-size", Res::Book(_)) => state.cfg.max_card.to_string(),
         (CS, "getctag", Res::Book(b)) => format!("davit-{}-{}", state.sync_epoch, b.rev),

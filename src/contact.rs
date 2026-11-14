@@ -696,7 +696,8 @@ pub fn set_starred(card: &mut VCard, starred: bool) -> bool {
 
 /// A new card for a contact created in the web UI.
 pub fn create(new: &View) -> Result<VCard, String> {
-    let mut card = VCard::new("4.0");
+    // 3.0: the version every sync client reads.
+    let mut card = VCard::new("3.0");
     card.props.push(Prop::new("PRODID", concat!("-//Davit//", env!("CARGO_PKG_VERSION"), "//EN")));
     card.props.push(Prop::new("UID", uuid::Uuid::new_v4().to_string()));
     let mut fresh = new.clone();

@@ -436,3 +436,28 @@ async fn propfind_details_follow_the_rfc() {
     assert!(r.status.as_u16() == 400 || (r.body.contains("getetag") && !r.body.contains("a\"b")), "{}", r.body);
 }
 
+#[tokio::test]
+async fn only_vcard_3_is_offered_and_4_can_be_converted() {
+    let s = server();
+    let ask = r#"<propfind xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><C:supported-address-data/></prop></propfind>"#;
+    let r = s.dav("PROPFIND", BOOK, &[("Depth", "0")], ask).await;
+    assert!(r.body.contains("version=\"3.0\"") && !r.body.contains("4.0"), "{}", r.body);
+
+    // A phone that still writes 4.0 is accepted, and its card kept as sent.
+    let four = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:four\r\nFN:Four Point Oh\r\nBDAY:--0229\r\nTEL;PREF=1:+1 555 0111\r\nX-KEEP:this\r\nEND:VCARD\r\n";
+    assert_eq!(s.dav("PUT", &format!("{BOOK}four.vcf"), &[], four).await.status, StatusCode::CREATED);
+    s.dav("PUT", &format!("{BOOK}a.vcf"), &[], CARD).await;
+    assert_eq!(s.dav("GET", &format!("{BOOK}four.vcf"), &[], "").await.body, four);
+
+    let cookie = s.login().await;
+    let book = s.api("GET", "/api/session", &cookie, Value::Null).await.json()["books"][0]["id"].as_i64().unwrap();
+    let path = format!("/api/books/{book}/vcard4");
+    assert_eq!(s.api("GET", &path, &cookie, Value::Null).await.json()["count"], json!(1));
+    assert_eq!(s.api("POST", &path, &cookie, json!({})).await.json()["converted"], json!(1));
+    assert_eq!(s.api("GET", &path, &cookie, Value::Null).await.json()["count"], json!(0));
+    let now = s.dav("GET", &format!("{BOOK}four.vcf"), &[], "").await.body;
+    assert!(now.contains("VERSION:3.0") && now.contains("BDAY;X-APPLE-OMIT-YEAR=1604:1604-02-29") && now.contains("X-KEEP:this"), "{now}");
+    // The 3.0 card beside it was not touched.
+    assert_eq!(s.dav("GET", &format!("{BOOK}a.vcf"), &[], "").await.body, CARD);
+}
+

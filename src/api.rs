@@ -154,6 +154,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/books/{b}/merge", post(merge))
         .route("/books/{b}/photo-links", get(photo_links))
         .route("/books/{b}/photo-links/fetch", post(fetch_photo_links))
+        .route("/books/{b}/vcard4", get(vcard4_count).post(vcard4_convert))
         .route("/books/{b}/import", post(import))
         .route("/books/{b}/export", get(export))
         .route("/books/{b}/trash", get(trash))
@@ -759,6 +760,44 @@ async fn fetch_photo_links(AxState(state): AxState<State>, auth: Auth, Path(b): 
         tracing::info!(user = %auth.user.username, saved, failed = failed.len(), "linked photos downloaded");
     }
     ok(json!({ "saved": saved, "failed": failed, "next": next }))
+}
+
+// --------------------------------------------------------- vCard 4.0
+
+/// The cards in `book` written as vCard 4.0, parsed.
+fn vcard4_cards(conn: &Connection, book: &db::Book) -> anyhow::Result<Vec<(db::Card, vcard::VCard)>> {
+    Ok(db::cards(conn, book.id)?
+        .into_iter()
+        .filter_map(|c| vcard::parse_one(&c.vcard).ok().filter(vcard::VCard::is_v4).map(|parsed| (c, parsed)))
+        .collect())
+}
+
+async fn vcard4_count(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>) -> R {
+    let conn = state.db.lock();
+    let book = book_of(&conn, &auth, b)?;
+    ok(json!({ "count": vcard4_cards(&conn, &book)?.len() }))
+}
+
+/// Rewrites the book's vCard 4.0 cards as 3.0, at the owner's request. The
+/// earlier version of each stays in its history.
+async fn vcard4_convert(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>) -> R {
+    let conn = state.db.lock();
+    let book = book_of(&conn, &auth, b)?;
+    let cards = vcard4_cards(&conn, &book)?;
+    let converted = db::atomic(&conn, || -> anyhow::Result<usize> {
+        let mut n = 0;
+        for (card, mut parsed) in cards {
+            if vcard::downgrade_to_30(&mut parsed) {
+                contact::touch_rev(&mut parsed);
+                db::put_card(&conn, book.id, &card.href, &parsed.to_text(), "web: converted to vCard 3.0")
+                    .map_err(|e| anyhow::anyhow!("{}: {e}", card.name))?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    })?;
+    auth.audit(&conn, "converted-to-vcard-3", &format!("{converted} contacts"));
+    ok(json!({ "converted": converted }))
 }
 
 // ------------------------------------------------------ export and share

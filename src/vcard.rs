@@ -587,6 +587,83 @@ pub fn upgrade_from_21(card: &mut VCard) {
     card.set_single("VERSION", Some("3.0".into()));
 }
 
+/// Rewrites a vCard 4.0 card as 3.0, the version every sync client reads
+/// (Apple's read nothing newer). Only what the two versions write
+/// differently is touched; every other line keeps its bytes. Returns false,
+/// and changes nothing, for a card that is not 4.0.
+pub fn downgrade_to_30(card: &mut VCard) -> bool {
+    if !card.is_v4() {
+        return false;
+    }
+    for p in &mut card.props {
+        let before = (p.name.clone(), p.params.clone(), p.value.clone());
+        // PREF=1 becomes TYPE=pref.
+        if p.params.iter().any(|x| x.name == "PREF") {
+            p.params.retain(|x| x.name != "PREF");
+            if !p.types().iter().any(|t| t == "pref") {
+                p.params.push(Param { name: "TYPE".into(), values: vec!["pref".into()] });
+            }
+        }
+        match p.name.as_str() {
+            "KIND" => p.name = "X-ADDRESSBOOKSERVER-KIND".into(),
+            "MEMBER" => p.name = "X-ADDRESSBOOKSERVER-MEMBER".into(),
+            // Embedded data moves from a `data:` address to ENCODING=b.
+            "PHOTO" | "LOGO" | "SOUND" | "KEY" => {
+                let value = p.value.trim().to_string();
+                let embedded = (value.len() > 5 && value[..5].eq_ignore_ascii_case("data:"))
+                    .then(|| value[5..].split_once(','))
+                    .flatten()
+                    .filter(|(meta, _)| meta.to_ascii_lowercase().ends_with(";base64"));
+                if let Some((meta, data)) = embedded {
+                    let mime = meta.split(';').next().unwrap_or("");
+                    let kind = mime.rsplit('/').next().unwrap_or("").to_ascii_uppercase();
+                    p.params.retain(|x| !matches!(x.name.as_str(), "VALUE" | "MEDIATYPE" | "ENCODING" | "TYPE"));
+                    p.params.push(Param { name: "ENCODING".into(), values: vec!["b".into()] });
+                    if !kind.is_empty() {
+                        p.params.push(Param { name: "TYPE".into(), values: vec![kind] });
+                    }
+                    p.value = data.to_string();
+                } else if value.contains("://") && p.param("VALUE").is_none() {
+                    p.params.retain(|x| x.name != "MEDIATYPE");
+                    p.params.push(Param { name: "VALUE".into(), values: vec!["uri".into()] });
+                }
+            }
+            // Dates: 3.0 writes dashes, has no year-less form (the year 1604
+            // marks one, as phones expect) and no ANNIVERSARY of its own.
+            "BDAY" | "ANNIVERSARY" => {
+                let text = p.param("VALUE").is_some_and(|v| v.values.iter().any(|x| x.eq_ignore_ascii_case("text")));
+                let v = p.value.trim().to_string();
+                let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+                if !text {
+                    if let Some(md) = v.strip_prefix("--").map(|r| r.replace('-', "")).filter(|r| r.len() == 4 && digits(r)) {
+                        p.params.retain(|x| x.name != "VALUE" && x.name != "X-APPLE-OMIT-YEAR");
+                        p.params.push(Param { name: "X-APPLE-OMIT-YEAR".into(), values: vec!["1604".into()] });
+                        p.value = format!("1604-{}-{}", &md[..2], &md[2..]);
+                    } else if v.len() == 8 && digits(&v) {
+                        p.params.retain(|x| x.name != "VALUE");
+                        p.value = format!("{}-{}-{}", &v[..4], &v[4..6], &v[6..]);
+                    }
+                }
+                if p.name == "ANNIVERSARY" {
+                    p.name = "X-ANNIVERSARY".into();
+                }
+            }
+            "TEL" => {
+                if p.value.len() > 4 && p.value[..4].eq_ignore_ascii_case("tel:") {
+                    p.value = p.value[4..].to_string();
+                }
+                p.params.retain(|x| !(x.name == "VALUE" && x.values.iter().any(|v| v.eq_ignore_ascii_case("uri"))));
+            }
+            "VERSION" => p.value = "3.0".into(),
+            _ => {}
+        }
+        if before != (p.name.clone(), p.params.clone(), p.value.clone()) {
+            p.raw = None;
+        }
+    }
+    true
+}
+
 fn decode_qp(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -674,6 +751,28 @@ mod tests {
         upgrade_from_21(&mut card);
         assert_eq!(card.value("N"), Some("Müller;Jörg"));
         assert_eq!(card.version(), "3.0");
+    }
+
+    #[test]
+    fn downgrades_4_0_to_3_0_touching_only_what_differs() {
+        let text = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:u1\r\nFN:Ada Lovelace\r\nN:Lovelace;Ada;;;\r\n\
+            TEL;TYPE=cell;PREF=1:+1 555 0100\r\nTEL;VALUE=uri;TYPE=home:tel:+1-555-0101\r\nEMAIL;TYPE=work:ada@example.com\r\n\
+            BDAY:18151210\r\nANNIVERSARY:--0704\r\nPHOTO:data:image/jpeg;base64,/9j/4AAQ\r\nKIND:individual\r\n\
+            X-CUSTOM;FOO=bar:left alone\r\nNOTE:a\\, b\r\nEND:VCARD\r\n";
+        let mut card = parse_one(text).unwrap();
+        assert!(downgrade_to_30(&mut card));
+        let out = card.to_text();
+        for line in [
+            "VERSION:3.0", "TEL;TYPE=cell;TYPE=pref:+1 555 0100", "TEL;TYPE=home:+1-555-0101", "EMAIL;TYPE=work:ada@example.com",
+            "BDAY:1815-12-10", "X-ANNIVERSARY;X-APPLE-OMIT-YEAR=1604:1604-07-04", "PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ",
+            "X-ADDRESSBOOKSERVER-KIND:individual", "X-CUSTOM;FOO=bar:left alone", "NOTE:a\\, b", "UID:u1",
+        ] {
+            assert!(out.contains(&format!("\r\n{line}\r\n")), "missing {line} in\n{out}");
+        }
+        // A 3.0 card is left exactly as it is.
+        let mut old = parse_one(&out).unwrap();
+        assert!(!downgrade_to_30(&mut old));
+        assert_eq!(old.to_text(), out);
     }
 
     #[test]

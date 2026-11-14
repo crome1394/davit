@@ -35,6 +35,10 @@ All notable changes to Davit. The format follows
 
 ### Changed
 
+- Only vCard 3.0 is offered to sync clients, so apps that can write either
+  version (DAVx5) write the one every app, Apple's included, can read.
+  **Merge and fix** offers to convert contacts already stored as 4.0.
+
 - Backups no longer pause the server while they are zipped and encrypted;
   the database is only held for the moment it takes to copy it.
 - The backup taken before each upgrade is tagged `upgrade` and only the
