@@ -13,10 +13,11 @@ export async function showMerge(main) {
   document.title = 'Merge and fix · Davit';
   main.className = 'main page';
   add(clear(main), h('p', { class: 'loading' }, 'Looking for duplicates…'));
-  let groups;
+  let groups, linked;
   try {
     if (!state.loaded) await loadContacts();
     groups = (await get(`${bookPath()}/duplicates`)).groups;
+    linked = (await get(`${bookPath()}/photo-links`)).count;
   } catch (e) { return showError(e); }
   const dismissed = new Set(JSON.parse(localStorage.getItem(dismissedKey()) || '[]'));
   groups = groups.filter((g) => !dismissed.has(groupKey(g)));
@@ -31,6 +32,7 @@ export async function showMerge(main) {
       again();
     }, { kind: 'primary', icon: 'merge' }) : null);
   add(clear(main), head);
+  if (linked) add(main, photoLinksCard(linked, again));
   if (!groups.length) {
     add(main, emptyState('check', 'No duplicates found', 'Contacts with the same name, or with similar names and a shared email address or phone number, are listed here so you can merge them.'));
     return;
@@ -50,6 +52,39 @@ export async function showMerge(main) {
         }, { kind: 'text' }),
         button('Merge', async () => { try { await mergeOne(g); toast('Contacts merged.'); } catch (e) { showError(e); } again(); }, { icon: 'merge' }))));
   }
+}
+
+// A Google export gives most photos as a link to Google's servers instead
+// of the picture. This downloads them into the contacts, a few per request
+// so progress can be shown.
+function photoLinksCard(count, again) {
+  const status = h('p', {}, 'An export from Google stores most photos this way. Phones fetch the link, but the pictures still live with Google and vanish if the link does. Downloading saves each picture inside its contact; phones pick up the change on their next sync.');
+  const failures = h('ul', { hidden: true });
+  const start = button('Download photos', async () => {
+    start.disabled = true;
+    let after = 0, saved = 0;
+    const failed = [];
+    try {
+      while (after !== null) {
+        status.textContent = `Downloading… ${saved + failed.length} of ${count}`;
+        const r = await post(`${bookPath()}/photo-links/fetch`, { after });
+        saved += r.saved;
+        failed.push(...r.failed);
+        after = r.next;
+      }
+    } catch (e) { showError(e); }
+    toast(`${saved} photo${saved === 1 ? '' : 's'} saved${failed.length ? `, ${failed.length} could not be downloaded` : ''}.`);
+    if (!failed.length) return again();
+    await loadContacts();
+    status.textContent = `${saved} saved. These could not be downloaded; open one to add a photo by hand:`;
+    add(clear(failures), failed.map((f) => h('li', {}, h('a', { href: `#/c/${f.id}` }, f.name || '(No name)'), ` — ${f.reason}`)));
+    failures.hidden = false;
+    start.disabled = false;
+    start.textContent = 'Try again';
+  }, { kind: 'primary', icon: 'download' });
+  return h('section', { class: 'card fix-photos' },
+    h('div', {}, h('strong', {}, `${count} contact${count === 1 ? ' has a photo that is' : 's have photos that are'} only a web link`), status, failures),
+    start);
 }
 
 // ---------------------------------------------------------------- trash
@@ -130,7 +165,14 @@ export function importDialog() {
           r.failedCount ? h('div', { class: 'form-error' }, h('p', {}, `${r.failedCount} could not be read:`), h('ul', {}, r.failed.map((f) => h('li', {}, f)))) : null);
         result.hidden = false;
         file.value = '';
-        if (!r.failedCount) { go('#/'); toast(`${r.created + r.updated} contacts imported.`); return true; }
+        if (!r.failedCount) {
+          go('#/');
+          let linked = 0;
+          try { linked = (await get(`${bookPath()}/photo-links`)).count; } catch { /* the import itself went fine */ }
+          if (linked) toast(`${r.created + r.updated} contacts imported. ${linked} have photos that are only web links.`, { action: { label: 'Fix', run: () => go('#/merge') }, ms: 15000 });
+          else toast(`${r.created + r.updated} contacts imported.`);
+          return true;
+        }
         return false;
       },
     }],

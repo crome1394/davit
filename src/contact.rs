@@ -747,6 +747,16 @@ pub fn photo(card: &VCard) -> Option<(String, Vec<u8>)> {
     Some((mime, lenient(value)?))
 }
 
+/// The address of a photo the card holds only as an `https` link (as a
+/// Google export does), when it has no embedded picture.
+pub fn photo_link(card: &VCard) -> Option<String> {
+    if photo(card).is_some() {
+        return None;
+    }
+    let value = card.get("PHOTO")?.value.trim();
+    (value.len() > 8 && value[..8].eq_ignore_ascii_case("https://") && !value.contains(char::is_whitespace)).then(|| value.to_string())
+}
+
 pub fn set_photo(card: &mut VCard, jpeg: &[u8]) {
     let data = base64::engine::general_purpose::STANDARD.encode(jpeg);
     card.remove_all("PHOTO");
@@ -1016,6 +1026,18 @@ mod tests {
         assert_eq!(m.title, "Countess");
         assert_eq!(m.labels, vec!["Friends", "Maths"]);
         assert!(m.notes.contains("Line two") && m.notes.contains("Met in London"));
+    }
+
+    #[test]
+    fn photo_link_is_found_only_without_a_picture() {
+        let linked = parse_one("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:A\r\nPHOTO:https://example.com/p/abc\r\nEND:VCARD\r\n").unwrap();
+        assert_eq!(photo_link(&linked).as_deref(), Some("https://example.com/p/abc"));
+        assert!(!index(&linked).has_photo);
+        let mut embedded = linked.clone();
+        set_photo(&mut embedded, b"\xff\xd8\xff\xe0fake");
+        assert_eq!(photo_link(&embedded), None);
+        let plain = parse_one("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:A\r\nPHOTO:http://example.com/p\r\nEND:VCARD\r\n").unwrap();
+        assert_eq!(photo_link(&plain), None);
     }
 
     #[test]

@@ -764,6 +764,17 @@ pub fn summaries(conn: &Connection, book_id: i64) -> Result<Vec<Summary>> {
     Ok(rows)
 }
 
+/// Ids of contacts without an embedded photo whose card mentions one, in
+/// id order after `after`: the candidates for a photo held as a web link.
+pub fn photo_link_candidates(conn: &Connection, book_id: i64, after: i64) -> Result<Vec<i64>> {
+    let mut st = conn.prepare(
+        "SELECT id FROM cards WHERE book_id = ?1 AND is_group = 0 AND has_photo = 0 AND id > ?2
+         AND vcard LIKE '%PHOTO%' ORDER BY id",
+    )?;
+    let ids = st.query_map(params![book_id, after], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok(ids)
+}
+
 #[derive(Debug)]
 pub enum PutError {
     /// Not a readable vCard.

@@ -39,6 +39,7 @@ browser ────────┘                           └────►
 | `src/api.rs` | The web UI's JSON API |
 | `src/auth.rs` | Passwords, session tokens, sync passwords, TOTP, the wrong-guess limit |
 | `src/photo.rs` | Decoding and re-encoding uploaded pictures |
+| `src/fetch.rs` | Downloading a photo a card holds only as a link; the only outbound request, on the owner's request, to public `https` addresses |
 | `src/backup.rs` | Backup files, encryption, restore, the background scheduler |
 | `src/web.rs` | Serving `web/` |
 | `web/` | The UI: `index.html`, `app.css`, ES modules in `web/js/` |

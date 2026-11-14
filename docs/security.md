@@ -36,8 +36,14 @@ passwords are separate and keep working until revoked.
   but Davit's own script and style files, as a second line of defence.
 - **Photos** uploaded in the browser are decoded and re-encoded as JPEG.
   Photos that arrive by sync are stored as sent but only served if they
-  really are JPEG, PNG, GIF, WebP or BMP. Davit never downloads a picture
-  from an address inside a contact.
+  really are JPEG, PNG, GIF, WebP or BMP.
+- **Davit calls out only when you ask.** Syncing and importing never
+  contact another server. The one exception is **Download photos** under
+  Merge and fix, which fetches photos that contacts hold as web links. It
+  accepts `https` links only and refuses any address that is not on the
+  public internet (the check is made when connecting, so a redirect or a
+  crafted host name cannot reach your network), and the result is
+  re-encoded like any uploaded photo.
 - **Cross-site requests** are refused: the session cookie is not sent from
   other sites, and changes need a header other sites cannot add.
 - **Request parsing**: XML with a document type declaration is refused;

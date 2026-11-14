@@ -345,3 +345,29 @@ async fn import_labels_merge_and_export() {
     assert_eq!(out.body.matches("BEGIN:VCARD").count(), 1);
     assert!(out.headers[header::CONTENT_DISPOSITION].to_str().unwrap().contains(".vcf"));
 }
+
+#[tokio::test]
+async fn linked_photos_are_counted_and_never_fetched_from_inside() {
+    let s = server();
+    let cookie = s.login().await;
+    let book = s.api("GET", "/api/session", &cookie, Value::Null).await.json()["books"][0]["id"].as_i64().unwrap();
+    // One photo as a link to a loopback address, one contact without a photo.
+    let file = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Linked Photo\r\nPHOTO:https://127.0.0.1/p.jpg\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:No Photo\r\nEND:VCARD\r\n";
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/books/{book}/import"))
+        .header(header::COOKIE, &cookie)
+        .header("x-davit", "1")
+        .body(Body::from(file))
+        .unwrap();
+    assert_eq!(s.send(req).await.json()["created"], json!(2));
+    let links = format!("/api/books/{book}/photo-links");
+    assert_eq!(s.api("GET", &links, &cookie, Value::Null).await.json()["count"], json!(1));
+
+    // The download refuses an address that is not on the public internet,
+    // says so, and leaves the card as it was.
+    let r = s.api("POST", &format!("{links}/fetch"), &cookie, json!({ "after": 0 })).await.json();
+    assert_eq!((r["saved"].as_i64(), r["next"].is_null()), (Some(0), true), "{r}");
+    assert_eq!(r["failed"][0]["name"], json!("Linked Photo"), "{r}");
+    assert_eq!(s.api("GET", &links, &cookie, Value::Null).await.json()["count"], json!(1));
+}

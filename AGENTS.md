@@ -88,8 +88,11 @@ cargo build --release                # embeds web/ in the binary
   Content-Security-Policy forbids them. Build DOM with `h()` from
   `web/js/dom.js`; never put contact data through `innerHTML`.
 - Uploaded pictures are re-encoded (`photo::normalize`); stored pictures are
-  served only if `photo::safe_type` recognises them. Never fetch a URL found
-  in a card.
+  served only if `photo::safe_type` recognises them.
+- The server makes outbound requests in one place, `fetch::picture`, and
+  only when the signed-in owner asks to download linked photos. Never fetch
+  a URL from a card during sync or import, and never loosen its fence
+  (`https` only, public addresses only, checked at connect time).
 - Request XML is parsed by `xml::parse`, which refuses document type
   declarations. Do not swap in a parser that expands entities.
 - Any name from a request that becomes a path is validated first

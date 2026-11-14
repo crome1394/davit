@@ -7,6 +7,7 @@ pub mod config;
 pub mod contact;
 pub mod dav;
 pub mod db;
+pub mod fetch;
 pub mod guard;
 pub mod labels;
 pub mod photo;

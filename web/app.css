@@ -414,6 +414,10 @@ td .chip, .table .chip { margin-left: 8px; }
 
 .dupe-person div span { color: var(--muted); font-size: .88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dupe-acts { display: flex; gap: 8px; }
+.fix-photos { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.fix-photos > div { flex: 1 1 320px; min-width: 0; }
+.fix-photos p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
+.fix-photos ul { margin: 8px 0 0; padding-left: 18px; font-size: .9rem; }
 .import-result { margin-top: 12px; }
 
 /* ---- settings */

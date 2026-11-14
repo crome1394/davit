@@ -204,6 +204,23 @@ const jumped = await p.evaluate(() => {
 check("a letter jumps to its first contact", jumped[0] === jumped[1] && jumped[2] === true, JSON.stringify(jumped));
 await shot("letters");
 
+// ---- a photo held as a web link (to an address that is refused)
+const linked = await p.evaluate(async () => {
+  const get = async (path: string, init: RequestInit = {}) =>
+    (await fetch(`/api${path}`, { ...init, headers: { "X-Davit": "1" } })).json();
+  const book = (await get("/session")).books[0].id;
+  const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Yan Linked\r\nPHOTO:https://192.0.2.1/p.jpg\r\nEND:VCARD\r\n";
+  return (await get(`/books/${book}/import`, { method: "POST", body: card })).created;
+});
+check("card with a linked photo imported", linked === 1, String(linked));
+await p.goto(`${BASE}/#/merge`);
+await p.waitForSelector(".fix-photos");
+check("linked photos are offered for download", (await text(".fix-photos")).includes("1 contact has a photo that is only a web link"));
+await clickText(".fix-photos .btn", "Download photos");
+await p.waitForSelector(".fix-photos li", { timeout: 30000 });
+check("a link that cannot be fetched is reported", (await text(".fix-photos li")).includes("Yan Linked"));
+await shot("photo-links");
+
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });
 await p.goto(`${BASE}/#/new`);

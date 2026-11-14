@@ -45,6 +45,13 @@ only share a number (a household, an office) are not suggested.
 kept, the first contact keeps its name and photo, and the extra copies go
 to the trash. **Dismiss** hides a suggestion on this device.
 
+The same page offers **Download photos** when contacts hold their photo
+only as a web link. A Google export does this for most photos: phones
+fetch the link, but the web interface shows no picture and the photo is
+gone if the link dies. Downloading stores each picture inside its contact;
+phones receive the change on their next sync. A link that cannot be
+fetched is listed with the reason.
+
 ## Trash and history
 
 Deleted contacts go to the **Trash** for 30 days, whether deleted here or

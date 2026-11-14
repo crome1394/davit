@@ -8,6 +8,10 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Download linked photos** (Merge and fix): photos that an import left as
+  web links, as a Google export does, are downloaded and stored inside
+  their contacts. Only on request, `https` only, public addresses only.
+
 - **Letter strip** on the right of the contact list: click `#` or a letter
   to jump to the first contact filed under it.
 

@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::guard::Client;
-use crate::{State, auth, backup, contact, db, labels, photo, vcard};
+use crate::{State, auth, backup, contact, db, fetch, labels, photo, vcard};
 
 // --------------------------------------------------------------- errors
 
@@ -151,6 +151,8 @@ pub fn routes(state: State) -> Router<State> {
         .route("/books/{b}/labels/delete", post(delete_label))
         .route("/books/{b}/duplicates", get(duplicates))
         .route("/books/{b}/merge", post(merge))
+        .route("/books/{b}/photo-links", get(photo_links))
+        .route("/books/{b}/photo-links/fetch", post(fetch_photo_links))
         .route("/books/{b}/import", post(import))
         .route("/books/{b}/export", get(export))
         .route("/books/{b}/trash", get(trash))
@@ -684,6 +686,72 @@ async fn put_photo(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i6
 
 async fn delete_photo(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i64>, Query(q): Query<EtagQuery>) -> R {
     change_card(&state, &auth, id, &q.etag, |card| card.remove_all("PHOTO"))
+}
+
+// ---------------------------------------------------------- photo links
+
+/// Contacts in `book` after id `after` whose photo is only a web link, as
+/// (card, link).
+fn linked_photos(conn: &Connection, auth: &Auth, book: &db::Book, after: i64) -> Result<Vec<(db::Card, String)>, ApiError> {
+    let mut out = Vec::new();
+    for id in db::photo_link_candidates(conn, book.id, after)? {
+        let card = card_of(conn, auth, id)?;
+        if let Ok(parsed) = vcard::parse_one(&card.vcard)
+            && let Some(link) = contact::photo_link(&parsed)
+        {
+            out.push((card, link));
+        }
+    }
+    Ok(out)
+}
+
+async fn photo_links(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>) -> R {
+    let conn = state.db.lock();
+    let book = book_of(&conn, &auth, b)?;
+    ok(json!({ "count": linked_photos(&conn, &auth, &book, 0)?.len() }))
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    after: i64,
+}
+
+/// How many linked photos one request downloads; the page asks again from
+/// `next` until there are none left, showing progress in between.
+const PHOTO_LINKS_PER_REQUEST: usize = 6;
+
+/// Downloads the next few linked photos and stores each inside its card, so
+/// the contact no longer depends on the link staying alive.
+async fn fetch_photo_links(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>, Json(body): Json<After>) -> R {
+    let (batch, more) = {
+        let conn = state.db.lock();
+        let book = book_of(&conn, &auth, b)?;
+        let mut all = linked_photos(&conn, &auth, &book, body.after)?;
+        let more = all.len() > PHOTO_LINKS_PER_REQUEST;
+        all.truncate(PHOTO_LINKS_PER_REQUEST);
+        (all, more)
+    };
+    let next = batch.last().map(|(c, _)| c.id).filter(|_| more);
+    let mut saved = 0;
+    let mut failed = Vec::new();
+    for (card, link) in batch {
+        let outcome = match tokio::task::spawn_blocking(move || fetch::picture(&link)).await.map_err(|e| anyhow::anyhow!(e))? {
+            // The ETag makes sure a change that arrived meanwhile is not overwritten.
+            Ok(jpeg) => change_card(&state, &auth, card.id, &card.etag, |c| contact::set_photo(c, &jpeg))
+                .map(|_| ())
+                .map_err(|_| "The contact changed while its photo was downloading; try again.".to_string()),
+            Err(reason) => Err(reason),
+        };
+        match outcome {
+            Ok(()) => saved += 1,
+            Err(reason) => failed.push(json!({ "id": card.id, "name": card.name, "reason": reason })),
+        }
+    }
+    if saved > 0 {
+        tracing::info!(user = %auth.user.username, saved, failed = failed.len(), "linked photos downloaded");
+    }
+    ok(json!({ "saved": saved, "failed": failed, "next": next }))
 }
 
 // ------------------------------------------------------ export and share
