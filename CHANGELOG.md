@@ -6,6 +6,12 @@ All notable changes to Davit. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Merge and fix** no longer suggests merging two differently named people
+  because they share a phone number or email address. A shared detail now
+  counts only when the names agree or one card has no name.
+
 ## [0.1.0] - 2026-11-14
 
 First version.

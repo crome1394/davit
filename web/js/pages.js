@@ -32,10 +32,10 @@ export async function showMerge(main) {
     }, { kind: 'primary', icon: 'merge' }) : null);
   add(clear(main), head);
   if (!groups.length) {
-    add(main, emptyState('check', 'No duplicates found', 'Contacts that share a name, an email address or a phone number are listed here so you can merge them.'));
+    add(main, emptyState('check', 'No duplicates found', 'Contacts with the same name, or with similar names and a shared email address or phone number, are listed here so you can merge them.'));
     return;
   }
-  add(main, h('p', { class: 'hint lead' }, 'These contacts share a name, an email address or a phone number. Merging keeps every detail from each; the first one listed keeps its name and photo.'));
+  add(main, h('p', { class: 'hint lead' }, 'These look like the same person entered twice: the same name, or similar names with a shared email address or phone number. Check each before merging. Merging keeps every detail from each; the first one listed keeps its name and photo.'));
   for (const g of groups) {
     const people = g.map((id) => byId.get(id)).filter(Boolean);
     if (people.length < 2) continue;

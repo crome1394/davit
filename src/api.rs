@@ -833,39 +833,49 @@ fn find(parent: &mut [usize], i: usize) -> usize {
     root
 }
 
-/// Contacts that look like the same person: same name, or a shared email
-/// address or phone number.
-async fn duplicates(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>) -> R {
-    let conn = state.db.lock();
-    let book = book_of(&conn, &auth, b)?;
-    let list = db::summaries(&conn, book.id)?;
+/// Whether two display names could belong to one person: the same first
+/// word ("Sam Lee" / "Sam L."), or one made of words from the other
+/// ("Lee" / "Sam Lee").
+fn names_agree(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<&str>, Vec<&str>) = (a.split(' ').collect(), b.split(' ').collect());
+    a.first() == b.first() || a.iter().all(|w| b.contains(w)) || b.iter().all(|w| a.contains(w))
+}
+
+/// Sets of contacts that look like the same person: the same name, or a
+/// shared email address or phone number under names that agree. A shared
+/// number alone is not enough: households and offices share numbers, and
+/// merging two people is worse than missing a duplicate.
+fn duplicate_sets(list: &[db::Summary]) -> Vec<Vec<i64>> {
     let mut parent: Vec<usize> = (0..list.len()).collect();
-    let mut first: HashMap<String, usize> = HashMap::new();
+    // What each contact matches on, and its name; "" for a card that is
+    // shown under its own email or number because it has no real name.
+    let mut names: Vec<String> = Vec::with_capacity(list.len());
+    let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, c) in list.iter().enumerate() {
-        let mut keys = Vec::new();
-        let name = c.name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-        // A card named after its own email or number has no real name.
         let nameless = c.emails.iter().chain(&c.phones).any(|x| x.eq_ignore_ascii_case(&c.name));
-        if !name.is_empty() && !nameless {
-            keys.push(format!("n:{name}"));
+        let name = if nameless { String::new() } else { c.name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase() };
+        if !name.is_empty() {
+            by_key.entry(format!("n:{name}")).or_default().push(i);
         }
-        keys.extend(c.emails.iter().map(|e| format!("e:{}", e.to_lowercase())));
+        names.push(name);
+        for e in &c.emails {
+            by_key.entry(format!("e:{}", e.to_lowercase())).or_default().push(i);
+        }
         for p in &c.phones {
             let digits: String = p.chars().filter(char::is_ascii_digit).collect();
             if digits.len() >= 7 {
                 // The last nine digits: the same number with or without a
                 // country code.
-                keys.push(format!("p:{}", &digits[digits.len().saturating_sub(9)..]));
+                by_key.entry(format!("p:{}", &digits[digits.len().saturating_sub(9)..])).or_default().push(i);
             }
         }
-        for k in keys {
-            match first.get(&k) {
-                Some(&j) => {
+    }
+    for (key, members) in &by_key {
+        for (n, &i) in members.iter().enumerate() {
+            for &j in &members[..n] {
+                if key.starts_with("n:") || names[i].is_empty() || names[j].is_empty() || names_agree(&names[i], &names[j]) {
                     let (a, b) = (find(&mut parent, i), find(&mut parent, j));
                     parent[a] = b;
-                }
-                None => {
-                    first.insert(k, i);
                 }
             }
         }
@@ -876,8 +886,17 @@ async fn duplicates(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i6
         sets.entry(root).or_default().push(c.id);
     }
     let mut groups: Vec<Vec<i64>> = sets.into_values().filter(|g| g.len() > 1).collect();
+    for g in &mut groups {
+        g.sort_unstable();
+    }
     groups.sort();
-    ok(json!({ "groups": groups }))
+    groups
+}
+
+async fn duplicates(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>) -> R {
+    let conn = state.db.lock();
+    let book = book_of(&conn, &auth, b)?;
+    ok(json!({ "groups": duplicate_sets(&db::summaries(&conn, book.id)?) }))
 }
 
 async fn merge(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>, Json(body): Json<Ids>) -> R {
@@ -1365,5 +1384,52 @@ mod tests {
     fn download_names_are_plain() {
         assert_eq!(file_name("Ada \"Lovelace\"/../x"), "Ada__Lovelace_____x");
         assert_eq!(file_name("¿?"), "contact");
+    }
+
+    fn person(id: i64, name: &str, emails: &[&str], phones: &[&str]) -> db::Summary {
+        db::Summary {
+            id,
+            uid: id.to_string(),
+            etag: String::new(),
+            name: name.into(),
+            sort_given: String::new(),
+            sort_family: String::new(),
+            org: String::new(),
+            title: String::new(),
+            emails: emails.iter().map(ToString::to_string).collect(),
+            phones: phones.iter().map(ToString::to_string).collect(),
+            labels: Vec::new(),
+            starred: false,
+            has_photo: false,
+            search: String::new(),
+            modified: 0,
+        }
+    }
+
+    #[test]
+    fn two_people_sharing_a_number_are_not_duplicates() {
+        let list = [
+            person(1, "Ada Example", &[], &["+1 555-010-0001"]),
+            person(2, "Ben Sample", &[], &["+1 555-010-0002", "+15550100001"]),
+            person(3, "Cy Other", &["home@example.com"], &[]),
+            person(4, "Di Other", &["home@example.com"], &[]),
+        ];
+        assert!(duplicate_sets(&list).is_empty());
+    }
+
+    #[test]
+    fn the_same_person_twice_is_found() {
+        let list = [
+            person(1, "Ada Example", &[], &["+1 555-010-0001"]),
+            person(2, "Ada E.", &[], &["5550100001"]),
+            person(3, "Ben Sample", &["ben@example.com"], &[]),
+            person(4, "Sample", &["BEN@example.com"], &[]),
+            person(5, "cy@example.com", &["cy@example.com"], &[]),
+            person(6, "Cy Other", &["cy@example.com"], &[]),
+            person(7, "Di  Other", &[], &[]),
+            person(8, "di other", &[], &["+1 555-010-0009"]),
+            person(9, "Ed Alone", &["ed@example.com"], &["+1 555-010-0010"]),
+        ];
+        assert_eq!(duplicate_sets(&list), vec![vec![1, 2], vec![3, 4], vec![5, 6], vec![7, 8]]);
     }
 }

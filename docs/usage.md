@@ -36,7 +36,9 @@ groups.
 
 ## Merge and fix
 
-Lists contacts that share a name, an email address or a phone number.
+Lists contacts that look like one person entered twice: the same name, or
+similar names with a shared email address or phone number. Two people who
+only share a number (a household, an office) are not suggested.
 **Merge** folds them into one: every phone, email, address and note is
 kept, the first contact keeps its name and photo, and the extra copies go
 to the trash. **Dismiss** hides a suggestion on this device.
