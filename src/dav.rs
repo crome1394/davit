@@ -736,14 +736,13 @@ fn delete(conn: &Conn, user: &db::User, client: &Client, target: &Target, header
         Target::Book(_, slug) => {
             let Some(book) = db::book_by_slug(conn, user.id, slug)? else { return not_found() };
             // Removing a book takes its trash and history with it, so a sync
-            // client may only remove one that holds nothing.
-            if db::card_count(conn, book.id)? > 0 || db::books(conn, user.id)?.len() <= 1 {
+            // client may only remove one that holds nothing, trash included.
+            if db::books(conn, user.id)?.len() <= 1 || !db::delete_book(conn, book.id)? {
                 return Ok(plain(
                     StatusCode::FORBIDDEN,
-                    "Only an empty address book can be deleted, and one must remain",
+                    "Only an address book with no contacts and an empty trash can be deleted, and one must remain",
                 ));
             }
-            db::delete_book(conn, book.id)?;
             db::audit(conn, Some((user.id, &user.username)), &client.ip, &client.agent, "book-deleted", &book.name);
             Ok(StatusCode::NO_CONTENT.into_response())
         }

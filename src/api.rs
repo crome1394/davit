@@ -385,7 +385,9 @@ async fn delete_book(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i
     if db::card_count(&conn, book.id)? > 0 {
         return Err(bad("Move or delete this address book's contacts first."));
     }
-    db::delete_book(&conn, book.id)?;
+    if !db::delete_book(&conn, book.id)? {
+        return Err(bad("This address book's trash still holds contacts. Restore them or empty its trash first; deleting the address book would remove them for good."));
+    }
     auth.audit(&conn, "book-deleted", &book.name);
     ok(json!({ "books": books_json(&conn, auth.user.id)? }))
 }

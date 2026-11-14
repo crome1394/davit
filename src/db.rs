@@ -579,11 +579,19 @@ pub fn update_book(conn: &Connection, id: i64, name: Option<&str>, description: 
     Ok(())
 }
 
-/// Removes an address book. Its contacts go to nowhere recoverable, so
-/// callers only allow this on an empty book.
-pub fn delete_book(conn: &Connection, id: i64) -> Result<()> {
+/// Removes an address book. Whatever it holds goes with it for good, the
+/// trash included, so it must hold nothing: no contacts and an empty trash.
+/// Returns false, and removes nothing, when it is not empty.
+pub fn delete_book(conn: &Connection, id: i64) -> Result<bool> {
+    if card_count(conn, id)? > 0 || trash_count(conn, id)? > 0 {
+        return Ok(false);
+    }
     conn.execute("DELETE FROM addressbooks WHERE id = ?1", [id])?;
-    Ok(())
+    Ok(true)
+}
+
+pub fn trash_count(conn: &Connection, book_id: i64) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM trash WHERE book_id = ?1", [book_id], |r| r.get(0))?)
 }
 
 pub fn card_count(conn: &Connection, book_id: i64) -> Result<i64> {
@@ -1132,6 +1140,19 @@ mod tests {
         assert!(matches!(put_card(&conn, book, "b.vcf", &card("u1", "Dup"), "test"), Err(PutError::UidConflict(h)) if h == "a.vcf"));
         assert!(matches!(put_card(&conn, book, "c.vcf", "nope", "test"), Err(PutError::Invalid(_))));
         assert!(matches!(put_card(&conn, book, "../c.vcf", &card("u9", "x"), "test"), Err(PutError::Invalid(_))));
+    }
+
+    #[test]
+    fn a_book_with_contacts_in_its_trash_is_not_deleted() {
+        let (conn, book) = setup();
+        put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        assert!(!delete_book(&conn, book).unwrap(), "holds a contact");
+        delete_card(&conn, book, "a.vcf", "test").unwrap();
+        assert!(!delete_book(&conn, book).unwrap(), "its trash holds a contact");
+        assert_eq!(trash(&conn, book).unwrap().len(), 1);
+        let id = trash(&conn, book).unwrap()[0].id;
+        purge_trash(&conn, book, &[id]).unwrap();
+        assert!(delete_book(&conn, book).unwrap());
     }
 
     #[test]

@@ -29,6 +29,9 @@ All notable changes to Davit. The format follows
 
 ### Fixed
 
+- Deleting an address book no longer takes the contacts in its trash with
+  it: a book can only be deleted once its trash is empty too.
+
 - **Merge and fix** no longer suggests merging two differently named people
   because they share a phone number or email address. A shared detail now
   counts only when the names agree or one card has no name.
