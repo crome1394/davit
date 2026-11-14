@@ -24,6 +24,10 @@ All notable changes to Davit. The format follows
 
 ### Changed
 
+- An import, a restore from a backup and a restore from the trash each run
+  as one transaction: much faster for large files (one write to disk, not
+  one per contact) and never left half done.
+
 - The sync settings and the new-sync-password dialog say which DAVx5
   contact group method to choose (per-contact categories) and why.
 

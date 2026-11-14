@@ -1063,46 +1063,52 @@ async fn import(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>, 
     let book = book_of(&conn, &auth, b)?;
     let (mut created, mut updated, mut unchanged) = (0, 0, 0);
     let mut failed: Vec<String> = Vec::new();
-    for (n, block) in blocks.iter().enumerate() {
-        let mut card = match vcard::parse_one(block) {
-            Ok(c) => c,
-            Err(e) => {
-                failed.push(format!("Contact {}: {}", n + 1, e.0));
-                continue;
+    // One transaction: a single write to disk instead of one per contact,
+    // and a server fault midway leaves the book as it was. A contact that
+    // cannot be read is reported and skipped; the rest still go in.
+    db::atomic(&conn, || -> anyhow::Result<()> {
+        for (n, block) in blocks.iter().enumerate() {
+            let mut card = match vcard::parse_one(block) {
+                Ok(c) => c,
+                Err(e) => {
+                    failed.push(format!("Contact {}: {}", n + 1, e.0));
+                    continue;
+                }
+            };
+            vcard::upgrade_from_21(&mut card);
+            let v = contact::view(&card);
+            // Google marks every contact "myContacts"; as a label it is noise.
+            let mut wanted: Vec<String> = v.labels.iter().filter(|l| l.as_str() != "myContacts").cloned().collect();
+            if let Some(l) = &label
+                && !card.is_group()
+                && !wanted.iter().any(|w| w.eq_ignore_ascii_case(l))
+            {
+                wanted.push(l.clone());
             }
-        };
-        vcard::upgrade_from_21(&mut card);
-        let v = contact::view(&card);
-        // Google marks every contact "myContacts"; as a label it is noise.
-        let mut wanted: Vec<String> = v.labels.iter().filter(|l| l.as_str() != "myContacts").cloned().collect();
-        if let Some(l) = &label
-            && !card.is_group()
-            && !wanted.iter().any(|w| w.eq_ignore_ascii_case(l))
-        {
-            wanted.push(l.clone());
+            if wanted != v.labels {
+                contact::set_categories(&mut card, &wanted, v.starred);
+            }
+            let uid = if let Some(u) = card.uid() { u } else {
+                let u = uuid::Uuid::new_v4().to_string();
+                card.props.push(vcard::Prop::new("UID", u.clone()));
+                u
+            };
+            let existing = db::card_by_uid(&conn, book.id, &uid)?;
+            let href = match &existing {
+                Some(c) => c.href.clone(),
+                None => href_for(&conn, book.id, &uid)?,
+            };
+            let text = card.to_text();
+            match db::put_card(&conn, book.id, &href, &text, "import") {
+                Ok(put) if put.created => created += 1,
+                Ok(put) if existing.as_ref().is_some_and(|c| c.etag == put.etag) => unchanged += 1,
+                Ok(_) => updated += 1,
+                Err(db::PutError::Other(e)) => return Err(e),
+                Err(e) => failed.push(format!("{}: {e}", if v.full_name.is_empty() { format!("Contact {}", n + 1) } else { v.full_name.clone() })),
+            }
         }
-        if wanted != v.labels {
-            contact::set_categories(&mut card, &wanted, v.starred);
-        }
-        let uid = if let Some(u) = card.uid() { u } else {
-            let u = uuid::Uuid::new_v4().to_string();
-            card.props.push(vcard::Prop::new("UID", u.clone()));
-            u
-        };
-        let existing = db::card_by_uid(&conn, book.id, &uid)?;
-        let href = match &existing {
-            Some(c) => c.href.clone(),
-            None => href_for(&conn, book.id, &uid)?,
-        };
-        let text = card.to_text();
-        match db::put_card(&conn, book.id, &href, &text, "import") {
-            Ok(put) if put.created => created += 1,
-            Ok(put) if existing.as_ref().is_some_and(|c| c.etag == put.etag) => unchanged += 1,
-            Ok(_) => updated += 1,
-            Err(db::PutError::Other(e)) => return Err(e.into()),
-            Err(e) => failed.push(format!("{}: {e}", if v.full_name.is_empty() { format!("Contact {}", n + 1) } else { v.full_name.clone() })),
-        }
-    }
+        Ok(())
+    })?;
     auth.audit(&conn, "import", &format!("{created} new, {updated} updated, {} failed", failed.len()));
     let failed_count = failed.len();
     failed.truncate(25);

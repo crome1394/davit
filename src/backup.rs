@@ -240,6 +240,9 @@ impl Opened {
         if books.is_empty() {
             bail!("The backup holds no contacts for {}.", user.username);
         }
+        // All of it or none: a fault midway must not leave some address
+        // books restored and others not.
+        db::atomic(conn, || {
         let mut out = Restored::default();
         for (slug, name, cards) in books {
             if !db::valid_slug(&slug) {
@@ -270,6 +273,7 @@ impl Opened {
             }
         }
         Ok(out)
+        })
     }
 
     /// Writes the backup's database copy to `dest`.

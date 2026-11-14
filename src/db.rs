@@ -33,6 +33,33 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Rolls an open savepoint back if `atomic`'s work unwinds, so a panic can
+/// never leave the shared connection inside a half-done transaction.
+struct Savepoint<'a> {
+    conn: &'a Connection,
+    open: bool,
+}
+
+impl Drop for Savepoint<'_> {
+    fn drop(&mut self) {
+        if self.open {
+            let _ = self.conn.execute_batch("ROLLBACK TO davit; RELEASE davit");
+        }
+    }
+}
+
+/// Runs `work` so that all of its writes happen or, if it fails, none do.
+/// Calls nest: an inner failure undoes only the inner work, and the outer
+/// caller decides whether to carry on.
+pub fn atomic<T, E: From<rusqlite::Error>>(conn: &Connection, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    conn.execute_batch("SAVEPOINT davit")?;
+    let mut guard = Savepoint { conn, open: true };
+    let value = work()?;
+    conn.execute_batch("RELEASE davit")?;
+    guard.open = false;
+    Ok(value)
+}
+
 /// Marks the data folder as in use by a running server, for as long as the
 /// returned file is kept. A second server, or a `davit restore`, on the same
 /// folder is refused instead of pulling the database out from under the
@@ -860,8 +887,8 @@ pub fn put_card(conn: &Connection, book_id: i64, href: &str, text: &str, source:
     }
     let idx = contact::index(&card);
     let etag = vcard::etag(&stored);
-    let tx = conn.unchecked_transaction()?;
-    let clash: Option<String> = tx
+    atomic::<Put, PutError>(conn, || {
+    let clash: Option<String> = conn
         .query_row(
             "SELECT href FROM cards WHERE book_id = ?1 AND uid = ?2 AND href <> ?3",
             params![book_id, idx.uid, href],
@@ -871,18 +898,18 @@ pub fn put_card(conn: &Connection, book_id: i64, href: &str, text: &str, source:
     if let Some(other) = clash {
         return Err(PutError::UidConflict(other));
     }
-    let existing = card_by_href(&tx, book_id, href)?;
+    let existing = card_by_href(conn, book_id, href)?;
     if let Some(old) = &existing
         && old.vcard == *stored
     {
         // Saving identical text is not a change: no new revision, no history.
         return Ok(Put { id: old.id, etag: old.etag.clone(), created: false, verbatim });
     }
-    let rev = bump(&tx, book_id)?;
+    let rev = bump(conn, book_id)?;
     let t = now();
     let id = if let Some(old) = &existing {
-        remember(&tx, book_id, &old.uid, &old.name, &old.vcard, source)?;
-        tx.execute(
+        remember(conn, book_id, &old.uid, &old.name, &old.vcard, source)?;
+        conn.execute(
             "UPDATE cards SET uid=?2, etag=?3, vcard=?4, is_group=?5, name=?6, sort_given=?7, sort_family=?8, org=?9,
              title=?10, emails=?11, phones=?12, labels=?13, starred=?14, has_photo=?15, search=?16, rev=?17, modified=?18
              WHERE id=?1",
@@ -893,7 +920,7 @@ pub fn put_card(conn: &Connection, book_id: i64, href: &str, text: &str, source:
         )?;
         old.id
     } else {
-        tx.execute(
+        conn.execute(
             "INSERT INTO cards(book_id, href, uid, etag, vcard, is_group, name, sort_given, sort_family, org, title,
              emails, phones, labels, starred, has_photo, search, rev, created, modified)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?19)",
@@ -902,11 +929,11 @@ pub fn put_card(conn: &Connection, book_id: i64, href: &str, text: &str, source:
                 idx.org, idx.title, idx.emails, idx.phones, idx.labels, idx.starred, idx.has_photo, idx.search, rev, t
             ],
         )?;
-        tx.last_insert_rowid()
+        conn.last_insert_rowid()
     };
-    tx.execute("DELETE FROM tombstones WHERE book_id = ?1 AND href = ?2", params![book_id, href])?;
-    tx.commit()?;
-    Ok(Put { id, etag, created: existing.is_none(), verbatim })
+    conn.execute("DELETE FROM tombstones WHERE book_id = ?1 AND href = ?2", params![book_id, href])?;
+    Ok(Put { id, etag: etag.clone(), created: existing.is_none(), verbatim })
+    })
 }
 
 /// Keeps the outgoing version of a card, trimming the list per card.
@@ -927,22 +954,22 @@ fn remember(conn: &Connection, book_id: i64, uid: &str, name: &str, text: &str, 
 /// Returns the trash entry's id (for "Undo"), or `None` if there was no
 /// such card.
 pub fn delete_card(conn: &Connection, book_id: i64, href: &str, source: &str) -> Result<Option<i64>> {
-    let tx = conn.unchecked_transaction()?;
-    let Some(card) = card_by_href(&tx, book_id, href)? else { return Ok(None) };
-    let rev = bump(&tx, book_id)?;
-    tx.execute(
+    atomic::<Option<i64>, anyhow::Error>(conn, || {
+    let Some(card) = card_by_href(conn, book_id, href)? else { return Ok(None) };
+    let rev = bump(conn, book_id)?;
+    conn.execute(
         "INSERT INTO trash(book_id, href, uid, name, vcard, deleted, source) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![book_id, href, card.uid, card.name, card.vcard, now(), source],
     )?;
-    let trash_id = tx.last_insert_rowid();
-    tx.execute("DELETE FROM cards WHERE id = ?1", [card.id])?;
-    tx.execute(
+    let trash_id = conn.last_insert_rowid();
+    conn.execute("DELETE FROM cards WHERE id = ?1", [card.id])?;
+    conn.execute(
         "INSERT INTO tombstones(book_id, href, rev) VALUES (?1,?2,?3)
          ON CONFLICT(book_id, href) DO UPDATE SET rev = excluded.rev",
         params![book_id, href, rev],
     )?;
-    tx.commit()?;
     Ok(Some(trash_id))
+    })
 }
 
 // ---------------------------------------------------------------- trash
@@ -984,21 +1011,26 @@ pub fn trash(conn: &Connection, book_id: i64) -> Result<Vec<TrashRow>> {
 /// Puts a trashed card back. If its file name or UID has been reused since,
 /// it returns under a new name rather than overwriting anything.
 pub fn restore_trash(conn: &Connection, book_id: i64, trash_id: i64) -> Result<Option<i64>> {
-    let row = trash(conn, book_id)?.into_iter().find(|t| t.id == trash_id);
-    let Some(row) = row else { return Ok(None) };
-    let mut href = row.href.clone();
-    let mut text = row.vcard.clone();
+    let row: Option<(String, String, String)> = conn
+        .query_row("SELECT href, uid, vcard FROM trash WHERE id = ?1 AND book_id = ?2", params![trash_id, book_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let Some((mut href, uid, mut text)) = row else { return Ok(None) };
     if card_by_href(conn, book_id, &href)?.is_some() {
         href = format!("{}.vcf", uuid::Uuid::new_v4());
     }
-    if card_by_uid(conn, book_id, &row.uid)?.is_some() {
+    if card_by_uid(conn, book_id, &uid)?.is_some() {
         let mut card = vcard::parse_one(&text).map_err(|e| anyhow::anyhow!(e.0))?;
         card.set_single("UID", Some(uuid::Uuid::new_v4().to_string()));
         text = card.to_text();
     }
-    let put = put_card(conn, book_id, &href, &text, "restored from trash").map_err(|e| anyhow::anyhow!("{e}"))?;
-    conn.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
-    Ok(Some(put.id))
+    // Back in the book and out of the trash together, or neither.
+    atomic(conn, || {
+        let put = put_card(conn, book_id, &href, &text, "restored from trash").map_err(|e| anyhow::anyhow!("{e}"))?;
+        conn.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
+        Ok(Some(put.id))
+    })
 }
 
 pub fn purge_trash(conn: &Connection, book_id: i64, ids: &[i64]) -> Result<usize> {
@@ -1175,6 +1207,31 @@ mod tests {
         let id = trash(&conn, book).unwrap()[0].id;
         purge_trash(&conn, book, &[id]).unwrap();
         assert!(delete_book(&conn, book).unwrap());
+    }
+
+    #[test]
+    fn atomic_work_is_all_or_nothing_and_nests() {
+        let (conn, book) = setup();
+        let failed: Result<()> = atomic(&conn, || {
+            put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").map_err(|e| anyhow::anyhow!("{e}"))?;
+            // An inner failure undoes only itself...
+            assert!(put_card(&conn, book, "b.vcf", &card("u1", "Same uid"), "test").is_err());
+            assert_eq!(card_count(&conn, book)?, 1);
+            // ...and an outer one undoes everything.
+            bail!("stop")
+        });
+        assert!(failed.is_err());
+        assert_eq!(card_count(&conn, book).unwrap(), 0);
+        assert!(conn.is_autocommit(), "no transaction is left open");
+        // Unwinding out of the work leaves nothing open either.
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _: Result<()> = atomic(&conn, || {
+                put_card(&conn, book, "c.vcf", &card("u3", "Cy"), "test").map_err(|e| anyhow::anyhow!("{e}"))?;
+                panic!("boom")
+            });
+        }));
+        assert!(caught.is_err() && conn.is_autocommit());
+        assert_eq!(card_count(&conn, book).unwrap(), 0);
     }
 
     #[test]
