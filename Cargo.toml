@@ -16,6 +16,8 @@ base64 = "0.23.1"
 chrono = "0.4.45"
 getrandom = "0.4.3"
 hmac = "0.13.0"
+hyper = { version = "1", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["server-graceful", "tokio", "service"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 mime_guess = "2.0.5"
 parking_lot = "0.13.0"

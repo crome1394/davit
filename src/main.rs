@@ -1,7 +1,6 @@
 //! Command line: run the server, manage accounts, back up and restore.
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::net::SocketAddr;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -217,9 +216,7 @@ async fn serve() -> Result<()> {
     tokio::spawn(backup::scheduler(state.clone()));
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("listening on {addr}"))?;
     tracing::info!("Davit {} listening on http://{addr}", env!("CARGO_PKG_VERSION"));
-    axum::serve(listener, davit::router(state).into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    davit::serve::run(listener, davit::router(state), davit::serve::Limits::default(), shutdown()).await;
     tracing::info!("stopped");
     Ok(())
 }

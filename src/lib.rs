@@ -11,6 +11,7 @@ pub mod fetch;
 pub mod guard;
 pub mod labels;
 pub mod photo;
+pub mod serve;
 pub mod vcard;
 pub mod web;
 pub mod xml;

@@ -38,6 +38,7 @@ browser ────────┘                           └────►
 | `src/xml.rs` | Reading WebDAV request XML; escaping for responses |
 | `src/api.rs` | The web UI's JSON API |
 | `src/auth.rs` | Passwords, session tokens, sync passwords, TOTP, the wrong-guess limit |
+| `src/serve.rs` | The accept loop: connection cap, header deadline, graceful stop |
 | `src/photo.rs` | Decoding and re-encoding uploaded pictures |
 | `src/fetch.rs` | Downloading a photo a card holds only as a link; the only outbound request, on the owner's request, to public `https` addresses |
 | `src/backup.rs` | Backup files, encryption, restore, the background scheduler |

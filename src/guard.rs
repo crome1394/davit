@@ -61,6 +61,9 @@ fn host_allowed(cfg: &Config, host: &str) -> bool {
     name == "localhost" || name.parse::<IpAddr>().is_ok() || cfg.hosts.contains(&name)
 }
 
+/// Generous: a large backup upload over a slow link must still fit.
+const REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
 fn refuse(status: StatusCode, text: &'static str) -> Response {
     (status, text).into_response()
 }
@@ -93,7 +96,12 @@ pub async fn guard(AxState(state): AxState<State>, mut req: Request, next: Next)
     let client = Client { ip: client_ip(cfg, peer, forwarded.as_deref()).to_string(), agent, https };
     let is_api = req.uri().path().starts_with("/api/") || req.uri().path().starts_with("/dav");
     req.extensions_mut().insert(client);
-    let mut res = next.run(req).await;
+    // A deadline for the whole request, body included, so a client that
+    // stops halfway does not hold its place for ever.
+    let mut res = match tokio::time::timeout(REQUEST_DEADLINE, next.run(req)).await {
+        Ok(res) => res,
+        Err(_) => refuse(StatusCode::REQUEST_TIMEOUT, "The request took too long"),
+    };
     secure(&mut res, https, is_api);
     res
 }

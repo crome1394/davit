@@ -8,6 +8,11 @@ All notable changes to Davit. The format follows
 
 ### Security
 
+- Connections are limited: at most 256 open at once, 150 seconds to send a
+  request's headers (which also closes idle connections), and 5 minutes
+  for a whole request. Before, a client could hold any number open for
+  ever.
+
 - Wrong-password lockouts apply to the address the guesses come from, no
   longer to the account as well: knowing a user name is not enough to lock
   its owner out of the website or stop their phone syncing.
