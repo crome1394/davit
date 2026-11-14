@@ -141,10 +141,16 @@ list. A star is the category `starred`, as in Google's exports.
 - **Sync passwords**: 125 random bits, shown once, stored as SHA-256 (a slow
   hash adds nothing to a random secret and would run on every sync request).
   They authenticate `/dav/` only.
-- **Guess limit** (`auth::Limiter`): per client address and per user name,
-  counted separately for the website and for sync so a phone retrying an
-  old sync password cannot lock its owner out of the website; five free
-  misses, then a doubling lockout up to an hour. In memory.
+- **Guess limit** (`auth::Limiter`): per client address, counted separately
+  for the website and for sync so a phone retrying an old sync password
+  cannot lock its owner out of the website; five free misses, then a
+  doubling lockout up to an hour. In memory. Deliberately not per account:
+  that would let anyone who knows a user name lock its owner out.
+- **Request sizes**: a body is read only after sign-in. Sync requests take
+  1 MB of XML or one contact up to `DAVIT_MAX_CARD_MB`; the sign-in form
+  16 KB; the web interface's uploads up to `DAVIT_MAX_UPLOAD_MB`.
+- **Connections** (`serve.rs`): at most 256 open, a deadline for request
+  headers that also closes idle connections, and a deadline per request.
 
 ## Request guard
 
@@ -173,6 +179,13 @@ across an `.await` (the compiler enforces this, the guard is not `Send`).
 CPU-heavy work (password hashing, image decoding, backups) runs in
 `spawn_blocking`. This is deliberate for a server with a handful of users:
 it makes every multi-step change trivially atomic.
+
+Writes that belong together run inside `db::atomic`, a nestable savepoint:
+`put_card` and `delete_card` use it for one card, and an import or a
+restore wraps the whole run, so it commits once and is never left half
+done. A backup holds the connection only for `VACUUM INTO`; zipping and
+encrypting work from that copy. While the server runs it holds a lock on
+`<data>/davit.lock`, which `davit restore` and a second server respect.
 
 ## Backups
 

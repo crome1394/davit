@@ -113,6 +113,11 @@ cargo build --release                # embeds web/ in the binary
   Apache-2.0 / BSD or similar).
 - Database work is synchronous under `state.db.lock()`; never hold the lock
   across an `.await`. Slow CPU work goes in `spawn_blocking`.
+- Several writes that belong together go in `db::atomic` (it nests). Never
+  open a transaction any other way on the shared connection.
+- A request body is only read after sign-in, with a cap that fits the
+  route (`dav::handle`, the `/login` route). Keep it that way for any new
+  route that takes a body.
 - Messages shown to users say what happened and what to do, in plain words.
 - The UI must work at phone width and in light and dark themes (colours
   come from CSS variables).
