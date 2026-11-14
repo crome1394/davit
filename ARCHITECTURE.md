@@ -139,8 +139,10 @@ list. A star is the category `starred`, as in Google's exports.
 - **Sync passwords**: 125 random bits, shown once, stored as SHA-256 (a slow
   hash adds nothing to a random secret and would run on every sync request).
   They authenticate `/dav/` only.
-- **Guess limit** (`auth::Limiter`): per client address and per user name;
-  five free misses, then a doubling lockout up to an hour. In memory.
+- **Guess limit** (`auth::Limiter`): per client address and per user name,
+  counted separately for the website and for sync so a phone retrying an
+  old sync password cannot lock its owner out of the website; five free
+  misses, then a doubling lockout up to an hour. In memory.
 
 ## Request guard
 

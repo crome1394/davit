@@ -298,6 +298,21 @@ async fn wrong_passwords_lock_out() {
     }
     let r = s.api("POST", "/api/login", "", json!({ "username": "ada", "password": PASSWORD })).await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "even the right password waits");
+    // The phone is not locked out by wrong guesses on the website.
+    assert_eq!(s.dav("PROPFIND", "/dav/", &[], "").await.status.as_u16(), 207);
+}
+
+#[tokio::test]
+async fn a_phone_with_an_old_password_does_not_lock_the_website() {
+    let s = server();
+    let stale = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("ada:aaaaa-bbbbb-ccccc-ddddd-eeeee"));
+    let mut last = StatusCode::OK;
+    for _ in 0..8 {
+        let req = Request::builder().method("PROPFIND").uri("/dav/").header(header::AUTHORIZATION, &stale).body(Body::empty()).unwrap();
+        last = s.send(req).await.status;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    s.login().await;
 }
 
 #[tokio::test]

@@ -18,7 +18,7 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::guard::{Client, host_name};
+use crate::guard::Client;
 use crate::{State, auth, backup, contact, db, labels, photo, vcard};
 
 // --------------------------------------------------------------- errors
@@ -122,7 +122,8 @@ async fn csrf(req: Request, next: Next) -> Response {
             None => true,
             Some(origin) => {
                 let origin_host = origin.split_once("://").map_or(origin, |(_, rest)| rest);
-                text(header::HOST).is_some_and(|host| origin_host.eq_ignore_ascii_case(host) || host_name(origin_host) == host_name(host) && origin_host.contains(':') == host.contains(':'))
+                // Same host and port, exactly: another port is another site.
+                text(header::HOST).is_some_and(|host| origin_host.eq_ignore_ascii_case(host))
             }
         };
         if !origin_ok || h.get("x-davit").is_none() {
@@ -213,8 +214,10 @@ fn session_cookie(value: &str, max_age: i64, https: bool) -> HeaderValue {
 async fn login(AxState(state): AxState<State>, Extension(client): Extension<Client>, Json(body): Json<LoginBody>) -> R<Response> {
     let now = db::now();
     let name = body.username.trim().to_ascii_lowercase();
-    let ip_key = format!("ip:{}", client.ip);
-    let user_key = format!("user:{name}");
+    // Web and sync count wrong guesses separately: a phone retrying an old
+    // sync password must not lock its owner out of the website.
+    let ip_key = format!("web-ip:{}", client.ip);
+    let user_key = format!("web-user:{name}");
     if let Err(wait) = state.limiter.check(&ip_key, now).and(state.limiter.check(&user_key, now)) {
         let mins = (wait + 59) / 60;
         return Err(err(
@@ -1087,7 +1090,7 @@ async fn update_account(AxState(state): AxState<State>, auth: Auth, Json(body): 
 
 async fn verify_current(state: &State, auth: &Auth, password: String) -> Result<(), ApiError> {
     let now = db::now();
-    let key = format!("user:{}", auth.user.username);
+    let key = format!("web-user:{}", auth.user.username);
     if state.limiter.check(&key, now).is_err() {
         return Err(err(StatusCode::TOO_MANY_REQUESTS, "Too many wrong attempts. Try again later."));
     }

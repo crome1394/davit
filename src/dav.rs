@@ -315,8 +315,8 @@ fn authenticate(state: &State, headers: &HeaderMap, client: &Client) -> Result<d
     };
     let now = db::now();
     let name = name.trim().to_ascii_lowercase();
-    let ip_key = format!("ip:{}", client.ip);
-    let user_key = format!("user:{name}");
+    let ip_key = format!("sync-ip:{}", client.ip);
+    let user_key = format!("sync-user:{name}");
     if let Err(wait) = state.limiter.check(&ip_key, now).and(state.limiter.check(&user_key, now)) {
         let mut res = plain(StatusCode::TOO_MANY_REQUESTS, "Too many wrong passwords. Try again later.");
         res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(u64::try_from(wait).unwrap_or(60)));

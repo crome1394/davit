@@ -23,7 +23,7 @@ do.
 | Two-step sign-in | Time-based codes from any authenticator app, plus ten one-time recovery codes |
 | Sessions | Random token in an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; listed and revocable under Security |
 | Sync passwords | Random, per device, shown once, stored hashed. Work for sync only, never for the web UI |
-| Wrong guesses | Five free, then a lockout that doubles up to an hour, per address and per user name |
+| Wrong guesses | Five free, then a lockout that doubles up to an hour, per address and per user name; website and sync are counted separately |
 | Lost authenticator | A recovery code, or on the server: `davit user reset-2fa <name>` |
 
 Changing the account password signs every other browser out. Sync
