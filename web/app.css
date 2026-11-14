@@ -481,6 +481,9 @@ td .chip, .table .chip { margin-left: 8px; }
 
 /* ---- narrower screens */
 
+.advice { margin-top: 12px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 8px 8px 0; }
+.advice p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
+
 @media (max-width: 1180px) {
   .row { grid-template-columns: minmax(180px, 2.2fr) minmax(0, 2fr) minmax(0, 1.3fr) minmax(0, 1.7fr) 116px; }
   .row .cell.labels { display: none !important; }

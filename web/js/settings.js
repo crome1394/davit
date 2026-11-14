@@ -83,6 +83,12 @@ function copyRow(label, value) {
   return h('div', { class: 'copy-row' }, h('span', {}, label), h('code', {}, value), iconButton('copy', `Copy ${label.toLowerCase()}`, () => copyText(value)));
 }
 
+// DAVx5 asks this when the account is added; the answer is easy to get wrong.
+function groupAdvice() {
+  return h('div', { class: 'advice' }, h('strong', {}, 'In DAVx5, choose "Groups are per-contact categories"'),
+    h('p', {}, 'DAVx5 asks for a contact group method when you add the account. With this choice each contact carries its own labels, which is how Google exports them, so imported labels show up as groups on the phone. Pick it before the first sync and keep it.'));
+}
+
 async function sync(redraw) {
   const sec = await get('/account/security');
   const url = `${location.origin}/dav/`;
@@ -97,6 +103,7 @@ async function sync(redraw) {
           h('p', {}, 'Enter these in the sync app. The password is shown only this once.'),
           copyRow('Server address', url), copyRow('User name', res.username), copyRow('Password', res.password),
           h('p', { class: 'hint' }, 'It only works for syncing. It cannot sign in to this website, and you can revoke it at any time.'),
+          groupAdvice(),
         ],
         actions: [{ label: 'Done', kind: 'primary' }],
         onclose: redraw,
@@ -110,8 +117,9 @@ async function sync(redraw) {
         h('li', {}, 'Create a sync password below.'),
         h('li', {}, 'In DAVx5, add an account and choose ', h('strong', {}, 'Login with URL and user name'), '.'),
         h('li', {}, 'Enter the server address, your user name and the sync password.'),
-        h('li', {}, 'Tick the address book to sync. Either "contact group method" works: Davit reads labels both ways.')),
-      copyRow('Server address', url), copyRow('User name', state.session.user.username)),
+        h('li', {}, 'Set the contact group method as below, then tick the address book to sync.')),
+      copyRow('Server address', url), copyRow('User name', state.session.user.username),
+      groupAdvice()),
     card('Sync passwords',
       table(['Device', 'Created', 'Last used', 'From', ''], sec.appPasswords.map((p) => [
         p.label, when(p.created, { time: false }), p.lastUsed ? when(p.lastUsed) : 'Never',

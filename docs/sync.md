@@ -25,10 +25,13 @@ own, with its last use shown, so a lost phone is one click to revoke.
 2. Enter the server address, your user name and the sync password.
 3. Create the account, then tick the address book(s) under **CardDAV**.
 
-DAVx5 asks for a **contact group method**. Either choice works: Davit shows
-labels whether the phone stores them as per-contact categories or as
-separate group vCards, and writes each label back the way it found it. Pick
-one and keep it; switching later makes DAVx5 rewrite its groups.
+DAVx5 asks for a **contact group method**. Choose **Groups are per-contact
+categories**: each contact then carries its own labels, which is how Google
+exports them, so imported labels appear as groups on the phone. Davit also
+reads **Groups are separate vCards** and writes each label back the way it
+found it, but labels from an import stay invisible to the phone in that
+mode. Pick the method before the first sync; switching later makes DAVx5
+rewrite its groups.
 
 Contacts then appear in any contacts app on the phone.
 

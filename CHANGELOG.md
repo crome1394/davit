@@ -6,6 +6,11 @@ All notable changes to Davit. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The sync settings and the new-sync-password dialog say which DAVx5
+  contact group method to choose (per-contact categories) and why.
+
 ### Fixed
 
 - **Merge and fix** no longer suggests merging two differently named people

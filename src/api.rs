@@ -1414,7 +1414,7 @@ mod tests {
             person(3, "Cy Other", &["home@example.com"], &[]),
             person(4, "Di Other", &["home@example.com"], &[]),
         ];
-        assert!(duplicate_sets(&list).is_empty());
+        assert_eq!(duplicate_sets(&list), Vec::<Vec<i64>>::new());
     }
 
     #[test]
