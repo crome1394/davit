@@ -219,9 +219,10 @@ async fn login(AxState(state): AxState<State>, Extension(client): Extension<Clie
     let name = body.username.trim().to_ascii_lowercase();
     // Web and sync count wrong guesses separately: a phone retrying an old
     // sync password must not lock its owner out of the website.
+    // They are counted per address, not per account: a lock on the account
+    // would let anyone who knows a user name keep its owner out.
     let ip_key = format!("web-ip:{}", client.ip);
-    let user_key = format!("web-user:{name}");
-    if let Err(wait) = state.limiter.check(&ip_key, now).and(state.limiter.check(&user_key, now)) {
+    if let Err(wait) = state.limiter.check(&ip_key, now) {
         let mins = (wait + 59) / 60;
         return Err(err(
             StatusCode::TOO_MANY_REQUESTS,
@@ -236,7 +237,6 @@ async fn login(AxState(state): AxState<State>, Extension(client): Extension<Clie
         .map_err(|e| anyhow::anyhow!(e))?;
     let deny = |state: &State, detail: &str| {
         state.limiter.fail(&ip_key, now);
-        state.limiter.fail(&user_key, now);
         tracing::warn!("auth failure kind=web user={name:?} ip={}", client.ip);
         let conn = state.db.lock();
         db::audit(&conn, user.as_ref().map(|u| (u.id, u.username.as_str())), &client.ip, &client.agent, "login-denied", detail);
@@ -254,6 +254,11 @@ async fn login(AxState(state): AxState<State>, Extension(client): Extension<Clie
             });
         }
         let conn = state.db.lock();
+        // Read again under the lock: of two sign-ins racing with the same
+        // code, the second must see that the first has used it.
+        let Some(u) = db::user_by_id(&conn, u.id)? else {
+            return Err(err(StatusCode::UNAUTHORIZED, "Wrong user name or password."));
+        };
         let step = u.totp_secret.as_deref().and_then(|s| auth::verify_totp(s, code, now, u.totp_last_step));
         if let Some(step) = step {
             db::set_totp_step(&conn, u.id, step)?;
@@ -270,7 +275,6 @@ async fn login(AxState(state): AxState<State>, Extension(client): Extension<Clie
         }
     }
     state.limiter.clear(&ip_key);
-    state.limiter.clear(&user_key);
     let token = auth::new_token();
     let ttl = state.cfg.session_days * 86400;
     {

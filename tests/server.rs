@@ -25,6 +25,10 @@ impl Drop for Server {
 const PASSWORD: &str = "correct horse battery";
 
 fn server() -> Server {
+    server_with(|_| {})
+}
+
+fn server_with(adjust: impl FnOnce(&mut Config)) -> Server {
     let dir = std::env::temp_dir().join(format!("davit-it-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let conn = db::open(&dir.join("davit.db")).unwrap();
@@ -32,7 +36,9 @@ fn server() -> Server {
     db::create_user(&conn, "bob", "x", false).unwrap();
     let (shown, hash) = auth::new_app_password();
     db::create_app_password(&conn, uid, "phone", &hash).unwrap();
-    let state = App::new(Config::for_tests(dir.clone()), conn);
+    let mut cfg = Config::for_tests(dir.clone());
+    adjust(&mut cfg);
+    let state = App::new(cfg, conn);
     let basic = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("ada:{shown}")));
     Server { app: davit::router(state.clone()), state, basic, dir }
 }
@@ -388,5 +394,27 @@ async fn bodies_are_not_read_before_sign_in_and_are_capped_after() {
     // The sign-in form takes a small body only.
     let r = s.api("POST", "/api/login", "", json!({ "username": "ada", "password": "x".repeat(40_000) })).await;
     assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn a_lockout_follows_the_guesser_not_the_account() {
+    // Behind a proxy, so each request can come from a different address.
+    let s = server_with(|c| c.trusted_proxies = vec![davit::config::Net::parse("127.0.0.1").unwrap()]);
+    let login = |from: &'static str, password: &'static str| {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/login")
+            .header("x-davit", "1")
+            .header("x-forwarded-for", from)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "username": "ada", "password": password }).to_string()))
+            .unwrap();
+        s.send(req)
+    };
+    for _ in 0..6 {
+        assert_eq!(login("192.0.2.66", "wrong wrong wrong").await.status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(login("192.0.2.66", PASSWORD).await.status, StatusCode::TOO_MANY_REQUESTS, "the guesser waits");
+    assert_eq!(login("192.0.2.7", PASSWORD).await.status, StatusCode::OK, "the owner, elsewhere, is not locked out");
 }
 

@@ -314,9 +314,11 @@ fn authenticate(state: &State, headers: &HeaderMap, client: &Client) -> Result<d
     };
     let now = db::now();
     let name = name.trim().to_ascii_lowercase();
+    // Wrong guesses are counted per address, not per account: a lock on the
+    // account would let anyone who knows a user name stop its owner's
+    // phone from syncing, and a sync password is too long to guess anyway.
     let ip_key = format!("sync-ip:{}", client.ip);
-    let user_key = format!("sync-user:{name}");
-    if let Err(wait) = state.limiter.check(&ip_key, now).and(state.limiter.check(&user_key, now)) {
+    if let Err(wait) = state.limiter.check(&ip_key, now) {
         let mut res = plain(StatusCode::TOO_MANY_REQUESTS, "Too many wrong passwords. Try again later.");
         res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(u64::try_from(wait).unwrap_or(60)));
         return Err(res);
@@ -331,12 +333,10 @@ fn authenticate(state: &State, headers: &HeaderMap, client: &Client) -> Result<d
     match (user, matched) {
         (Some(u), Some(_)) => {
             state.limiter.clear(&ip_key);
-            state.limiter.clear(&user_key);
             Ok(u)
         }
         (user, _) => {
             state.limiter.fail(&ip_key, now);
-            state.limiter.fail(&user_key, now);
             // One line per failure, in a fixed shape a log watcher can match.
             tracing::warn!("auth failure kind=sync user={name:?} ip={}", client.ip);
             db::audit(&conn, user.as_ref().map(|u| (u.id, u.username.as_str())), &client.ip, &client.agent, "sync-denied", &name);

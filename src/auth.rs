@@ -177,8 +177,8 @@ pub fn use_recovery_code(stored: &str, code: &str) -> Option<String> {
 // ---------------------------------------------------- wrong-guess limit
 
 /// Slows down password guessing. Five misses are free; after that each miss
-/// locks the key (an address or a user name) out for a doubling time, up to
-/// an hour. A success clears it.
+/// locks the key (a client address) out for a doubling time, up to an hour.
+/// A success clears it.
 #[derive(Default)]
 pub struct Limiter {
     entries: Mutex<HashMap<String, Entry>>,

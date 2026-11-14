@@ -8,6 +8,12 @@ All notable changes to Davit. The format follows
 
 ### Security
 
+- Wrong-password lockouts apply to the address the guesses come from, no
+  longer to the account as well: knowing a user name is not enough to lock
+  its owner out of the website or stop their phone syncing.
+- A two-step code can no longer be accepted twice by two sign-ins sent at
+  the same moment.
+
 - Sync requests are signed in before any of their body is read, and bodies
   are capped: 1 MB of XML, `DAVIT_MAX_CARD_MB` (10) per contact, 16 KB for
   the sign-in form. Before, anyone who could reach the port could make the
