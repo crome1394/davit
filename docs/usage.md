@@ -76,6 +76,18 @@ that cannot be read are listed; the rest are imported.
 single contact can be exported from their own menus. A contact's
 **Show QR code** lets another phone add it with its camera.
 
+## Server (administrators)
+
+**Settings → Server** shows how full the server is: disk, memory, the
+largest address book measured against the memory one sync answer needs,
+and the largest contact against its upload limit. A bar turns amber at 70%
+and red at 90% and then says what to do.
+
+Below that are the libraries Davit is built from and any publicly known
+problems in them, each with whether it affects Davit. The list is read
+when a version is built (`deploy/push.sh` runs `cargo audit` if it is
+installed), so it is as fresh as the last deploy.
+
 ## Address books
 
 Most people need one. More can be added under **Settings → Address books**;

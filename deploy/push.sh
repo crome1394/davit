@@ -12,6 +12,17 @@ cd "$(dirname "$0")/.."
 HOST="${1:-}"
 if [[ -z "$HOST" ]]; then echo "Usage: deploy/push.sh <ssh-host>" >&2; exit 2; fi
 
+# Which libraries have known problems, as of now; the build carries the
+# answer into the Server tab. Needs cargo-audit (cargo install cargo-audit);
+# without it the tab says no check was made.
+mkdir -p target
+if command -v cargo-audit >/dev/null; then
+  cargo audit --json >target/audit.json 2>/dev/null || true
+else
+  rm -f target/audit.json
+  echo "cargo-audit is not installed: the Server tab will not list known problems in libraries."
+fi
+
 if command -v musl-gcc >/dev/null && rustup target list --installed 2>/dev/null | grep -q x86_64-unknown-linux-musl; then
   # A static binary: runs on any x86-64 Linux, whatever its C library.
   cargo build --release --target x86_64-unknown-linux-musl

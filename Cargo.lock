@@ -537,6 +537,7 @@ dependencies = [
  "hyper-util",
  "image",
  "mime_guess",
+ "nix",
  "parking_lot 0.13.0",
  "qrcode",
  "quick-xml",

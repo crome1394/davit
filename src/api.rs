@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::guard::Client;
-use crate::{State, auth, backup, contact, db, fetch, labels, photo, vcard};
+use crate::{State, about, auth, backup, contact, db, fetch, labels, photo, vcard};
 
 // --------------------------------------------------------------- errors
 
@@ -176,6 +176,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/account/app-passwords", post(create_app_password))
         .route("/account/app-passwords/{id}", delete(delete_app_password))
         .route("/account/sessions/{id}", delete(delete_session))
+        .route("/server", get(server))
         .route("/backups", get(backups).post(create_backup))
         .route("/backups/upload", post(upload_backup))
         .route("/backups/restore", post(restore_backup))
@@ -1370,6 +1371,18 @@ async fn delete_session(AxState(state): AxState<State>, auth: Auth, Path(id): Pa
 }
 
 // -------------------------------------------------------------- backups
+
+/// The Server tab: how full the server is and what this build is made of.
+async fn server(AxState(state): AxState<State>, auth: Auth) -> R {
+    auth.admin()?;
+    let status = about::status(&state.db.lock(), &state.cfg)?;
+    ok(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "status": status,
+        "libraries": about::libraries(),
+        "advisories": about::advisories(),
+    }))
+}
 
 async fn backups(AxState(state): AxState<State>, auth: Auth) -> R {
     auth.admin()?;

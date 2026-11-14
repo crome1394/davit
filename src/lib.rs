@@ -1,5 +1,6 @@
 //! Davit: a `CardDAV` server with a web UI for contacts.
 
+pub mod about;
 pub mod api;
 pub mod auth;
 pub mod backup;

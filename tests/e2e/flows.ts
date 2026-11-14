@@ -221,6 +221,13 @@ await p.waitForSelector(".fix-photos li", { timeout: 30000 });
 check("a link that cannot be fetched is reported", (await text(".fix-photos li")).includes("Yan Linked"));
 await shot("photo-links");
 
+// ---- server tab
+await p.goto(`${BASE}/#/settings/server`);
+await p.waitForSelector(".gauge");
+check("gauges show limits", (await p.$$(".gauge")).length >= 2 && (await text(".gauge")).includes("%"));
+check("libraries are listed", (await text(".settings-body")).includes("axum"));
+await shot("server");
+
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });
 await p.goto(`${BASE}/#/new`);

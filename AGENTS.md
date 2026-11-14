@@ -108,6 +108,9 @@ cargo build --release                # embeds web/ in the binary
   Scripts take the server as an argument.
 
 **Code style**
+- When `cargo audit` lists a new advisory, work out whether it can be
+  reached and add a line to `NOTES` in `src/about.rs`; the Server tab shows
+  advisories without one as "not assessed".
 - No new runtime dependencies without a strong reason, and no third-party
   JavaScript at all. Rust crates must be permissively licensed (MIT /
   Apache-2.0 / BSD or similar).

@@ -4,7 +4,9 @@ import { api, get, post, put, del } from './api.js';
 import { h, add, clear, button, iconButton, icon, showError, when, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
 import { state, go, loadSession, loadContacts, changed, saveSettings, setting } from './app.js';
 
-const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['backups', 'Backups', 'archive']];
+const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']];
+// Tabs only an administrator sees.
+const ADMIN_TABS = ['backups', 'server'];
 
 function field(label, control, hint) {
   return h('label', { class: 'field' }, h('span', {}, label), control, hint ? h('span', { class: 'hint' }, hint) : null);
@@ -24,7 +26,7 @@ function table(headers, rows, empty) {
 export async function showSettings(main, tab) {
   document.title = 'Settings · Davit';
   main.className = 'main page';
-  const tabs = TABS.filter(([id]) => id !== 'backups' || state.session.user.admin);
+  const tabs = TABS.filter(([id]) => !ADMIN_TABS.includes(id) || state.session.user.admin);
   if (!tabs.some(([id]) => id === tab)) tab = 'account';
   const body = h('div', { class: 'settings-body' }, h('p', { class: 'loading' }, 'Loading…'));
   add(clear(main), 
@@ -34,7 +36,7 @@ export async function showSettings(main, tab) {
     body);
   const redraw = () => showSettings(main, tab);
   try {
-    const parts = await { account, sync, security, books, backups }[tab](redraw);
+    const parts = await { account, sync, security, books, backups, server }[tab](redraw);
     add(clear(body), parts);
   } catch (e) {
     add(clear(body), h('p', { class: 'form-error' }, e.message));
@@ -248,6 +250,7 @@ async function books(redraw) {
 // -------------------------------------------------------------- backups
 
 function size(bytes) {
+  if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(1)} GB`;
   return bytes > 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
@@ -321,3 +324,54 @@ async function backups(redraw) {
       h('li', {}, h('strong', {}, 'Changing it affects new backups only. '), 'Older ones still need the passphrase they were made with (Restore asks for it), and backups made before any passphrase was set stay unencrypted until you delete them.'),
       h('li', {}, h('strong', {}, 'Outside Davit: '), 'an encrypted backup is a standard age file. ', h('code', {}, 'age -d -o backup.zip davit-….zip.age'), ' opens it on any computer with the age tool.')))];
 }
+
+// --------------------------------------------------------------- server
+
+// One gauge: how much of a limit is used. Amber from 70%, red from 90%.
+function gauge(g) {
+  const part = g.limit > 0 ? g.value / g.limit : 0;
+  const level = part >= 0.9 ? 'full' : part >= 0.7 ? 'near' : 'fine';
+  const percent = Math.min(100, Math.round(part * 100));
+  const bar = h('div', { class: `gauge-bar ${level}`, role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': percent, 'aria-label': g.name },
+    h('span', { class: `w${Math.max(1, Math.round(percent / 2) * 2)}` }));
+  return h('div', { class: 'gauge' },
+    h('div', { class: 'gauge-head' }, h('strong', {}, g.name), h('span', {}, `${size(g.value)} of ${size(g.limit)} · ${percent}%`)),
+    bar,
+    h('p', { class: 'hint' }, g.detail, level === 'fine' ? '' : ` ${level === 'full' ? 'This is at its limit. ' : 'This is getting close. '}${g.advice}`));
+}
+
+async function server() {
+  const data = await get('/server');
+  const st = data.status;
+  const direct = data.libraries.filter((l) => l.direct);
+  const indirect = data.libraries.filter((l) => !l.direct);
+  const adv = data.advisories;
+  const open = adv.list.filter((a) => !a.note);
+  const kinds = { vulnerability: 'Security flaw', unmaintained: 'No longer maintained', unsound: 'Can misbehave', yanked: 'Withdrawn by its author' };
+  const checked = adv.checked ? new Date(adv.checked).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : null;
+  return [
+    card('How full is the server',
+      h('p', { class: 'hint' }, `Davit ${data.version} holds ${st.contacts} contact${st.contacts === 1 ? '' : 's'}. Each bar shows how much of a limit is in use; a bar turns amber at 70% and red at 90%, with what to do about it.`),
+      st.gauges.map(gauge)),
+    card('Known problems in libraries',
+      !checked
+        ? h('p', {}, 'This build was made without a check. Deploy with deploy/push.sh on a machine that has cargo-audit installed to include one.')
+        : [
+          h('p', {}, adv.list.length === 0 ? `None, as of ${checked}.`
+            : open.length === 0 ? `${adv.list.length} listed as of ${checked}; none affects Davit. The reason is given with each.`
+              : `${open.length} of ${adv.list.length} listed as of ${checked} ${open.length === 1 ? 'has' : 'have'} not been assessed yet. Update Davit, or report it.`),
+          adv.list.length ? table(['Library', 'Problem', 'Effect on Davit'], adv.list.map((a) => [
+            h('span', {}, h('strong', {}, a.library), ` ${a.version}`),
+            h('span', {}, `${kinds[a.kind] || a.kind}: ${a.title} `, a.url ? h('a', { href: a.url, target: '_blank', rel: 'noreferrer noopener' }, a.id) : a.id),
+            a.note ? a.note : h('span', { class: 'chip warn' }, 'Not assessed'),
+          ]), '') : null,
+          h('p', { class: 'hint' }, 'Davit is built from open-source libraries. This list comes from the public RustSec advisory database and was read when this version was built; it does not update by itself. A new deploy brings a new check.'),
+        ]),
+    card('Libraries',
+      h('p', { class: 'hint' }, `${direct.length} libraries Davit uses directly, and ${indirect.length} more that those bring along.`),
+      table(['Library', 'Version'], direct.map((l) => [l.name, l.version]), ''),
+      h('details', { class: 'more-libs' }, h('summary', {}, `Show the other ${indirect.length}`),
+        table(['Library', 'Version'], indirect.map((l) => [l.name, l.version]), ''))),
+  ];
+}
+

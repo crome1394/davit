@@ -504,6 +504,67 @@ td .chip, .table .chip { margin-left: 8px; }
 .notes { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 8px; color: var(--muted); font-size: .92rem; }
 .notes strong { color: var(--text); font-weight: 600; }
 .notes code, .advice code { font-size: .88em; }
+.gauge { margin-top: 16px; }
+.gauge-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: .92rem; }
+.gauge-head span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.gauge-bar { height: 10px; margin: 6px 0 4px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.gauge-bar span { display: block; height: 100%; width: 1%; border-radius: 5px; background: var(--accent); }
+.gauge-bar.near span { background: #c77700; }
+.gauge-bar.full span { background: #c62828; }
+/* Widths as classes: the page allows no inline styles. */
+.gauge-bar .w2 { width: 2%; }
+.gauge-bar .w4 { width: 4%; }
+.gauge-bar .w6 { width: 6%; }
+.gauge-bar .w8 { width: 8%; }
+.gauge-bar .w10 { width: 10%; }
+.gauge-bar .w12 { width: 12%; }
+.gauge-bar .w14 { width: 14%; }
+.gauge-bar .w16 { width: 16%; }
+.gauge-bar .w18 { width: 18%; }
+.gauge-bar .w20 { width: 20%; }
+.gauge-bar .w22 { width: 22%; }
+.gauge-bar .w24 { width: 24%; }
+.gauge-bar .w26 { width: 26%; }
+.gauge-bar .w28 { width: 28%; }
+.gauge-bar .w30 { width: 30%; }
+.gauge-bar .w32 { width: 32%; }
+.gauge-bar .w34 { width: 34%; }
+.gauge-bar .w36 { width: 36%; }
+.gauge-bar .w38 { width: 38%; }
+.gauge-bar .w40 { width: 40%; }
+.gauge-bar .w42 { width: 42%; }
+.gauge-bar .w44 { width: 44%; }
+.gauge-bar .w46 { width: 46%; }
+.gauge-bar .w48 { width: 48%; }
+.gauge-bar .w50 { width: 50%; }
+.gauge-bar .w52 { width: 52%; }
+.gauge-bar .w54 { width: 54%; }
+.gauge-bar .w56 { width: 56%; }
+.gauge-bar .w58 { width: 58%; }
+.gauge-bar .w60 { width: 60%; }
+.gauge-bar .w62 { width: 62%; }
+.gauge-bar .w64 { width: 64%; }
+.gauge-bar .w66 { width: 66%; }
+.gauge-bar .w68 { width: 68%; }
+.gauge-bar .w70 { width: 70%; }
+.gauge-bar .w72 { width: 72%; }
+.gauge-bar .w74 { width: 74%; }
+.gauge-bar .w76 { width: 76%; }
+.gauge-bar .w78 { width: 78%; }
+.gauge-bar .w80 { width: 80%; }
+.gauge-bar .w82 { width: 82%; }
+.gauge-bar .w84 { width: 84%; }
+.gauge-bar .w86 { width: 86%; }
+.gauge-bar .w88 { width: 88%; }
+.gauge-bar .w90 { width: 90%; }
+.gauge-bar .w92 { width: 92%; }
+.gauge-bar .w94 { width: 94%; }
+.gauge-bar .w96 { width: 96%; }
+.gauge-bar .w98 { width: 98%; }
+.gauge-bar .w100 { width: 100%; }
+.chip.warn { border-color: #c77700; color: #c77700; }
+.more-libs { margin-top: 10px; }
+.more-libs summary { cursor: pointer; color: var(--accent); font-size: .92rem; padding: 6px 0; }
 .advice { margin-top: 12px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 8px 8px 0; }
 .advice p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
 

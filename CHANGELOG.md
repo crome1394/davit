@@ -26,6 +26,13 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Settings → Server** (administrators): gauges for disk, memory, the
+  largest address book against the memory one sync answer needs, and the
+  largest contact against its upload limit, each turning amber at 70% and
+  red at 90% with what to do. Below them, every library the build is made
+  of and the known problems in them as of the build, each with whether it
+  affects Davit.
+
 - **Settings → Backups** explains the encryption passphrase: where it is
   set, how to change it, and what happens to older backups. Restoring a
   backup made under an earlier passphrase now asks for that passphrase.
