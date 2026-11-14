@@ -178,14 +178,11 @@ fn set_item_type(card: &mut VCard, idx: usize, kind: &str, label: &str, dead: &m
         if let Some(i) = existing {
             card.props[i].set_value(escape(&text));
         } else {
-            let group = match card.props[idx].group.clone() {
-                Some(g) => g,
-                None => {
-                    let g = card.free_group();
-                    card.props[idx].group = Some(g.clone());
-                    card.props[idx].touch();
-                    g
-                }
+            let group = if let Some(g) = card.props[idx].group.clone() { g } else {
+                let g = card.free_group();
+                card.props[idx].group = Some(g.clone());
+                card.props[idx].touch();
+                g
             };
             card.props.push(Prop::new("X-ABLABEL", escape(&text)).with_group(Some(group)));
         }
@@ -466,7 +463,7 @@ fn opt(s: &str) -> Option<String> {
 
 /// Writes an edited view into `card`. Refs in the view are property indexes
 /// from `view(card)` on the same card text, so the caller must have checked
-/// the ETag first.
+/// the `ETag` first.
 pub fn apply(card: &mut VCard, new: &View) -> Result<(), String> {
     let old = view(card);
     let v4 = card.is_v4();
@@ -485,34 +482,31 @@ pub fn apply(card: &mut VCard, new: &View) -> Result<(), String> {
             if item.value.trim().is_empty() {
                 continue;
             }
-            let idx = match item.r#ref {
-                Some(idx) => {
-                    if managed.get(&idx) != Some(&list) || !seen.insert(idx) {
-                        return Err("the contact changed while it was being edited".into());
-                    }
-                    idx
+            let idx = if let Some(idx) = item.r#ref {
+                if managed.get(&idx) != Some(&list) || !seen.insert(idx) {
+                    return Err("the contact changed while it was being edited".into());
                 }
-                None => {
-                    let name = match (list, item.r#type.as_str()) {
-                        (List::Email, _) => "EMAIL",
-                        (List::Phone, _) => "TEL",
-                        (List::Url, _) => "URL",
-                        (List::Im, _) => "IMPP",
-                        (List::Date, "birthday") if card.get("BDAY").is_none() => "BDAY",
-                        (List::Date, "anniversary") if v4 && card.get("ANNIVERSARY").is_none() => "ANNIVERSARY",
-                        (List::Date, _) => "X-ABDATE",
-                        (List::Related, "custom") | (List::Related, _) if !v4 => "X-ABRELATEDNAMES",
-                        (List::Related, _) => "RELATED",
-                        (List::Custom, _) => CUSTOM_PROP,
-                        (List::Address, _) => unreachable!(),
-                    };
-                    let mut prop = Prop::new(name, "");
-                    if name == "RELATED" {
-                        prop = prop.with_param("VALUE", "text");
-                    }
-                    card.props.push(prop);
-                    card.props.len() - 1
+                idx
+            } else {
+                let name = match (list, item.r#type.as_str()) {
+                    (List::Email, _) => "EMAIL",
+                    (List::Phone, _) => "TEL",
+                    (List::Url, _) => "URL",
+                    (List::Im, _) => "IMPP",
+                    (List::Date, "birthday") if card.get("BDAY").is_none() => "BDAY",
+                    (List::Date, "anniversary") if v4 && card.get("ANNIVERSARY").is_none() => "ANNIVERSARY",
+                    (List::Date, _) => "X-ABDATE",
+                    (List::Related, "custom" | _) if !v4 => "X-ABRELATEDNAMES",
+                    (List::Related, _) => "RELATED",
+                    (List::Custom, _) => CUSTOM_PROP,
+                    (List::Address, _) => unreachable!(),
+                };
+                let mut prop = Prop::new(name, "");
+                if name == "RELATED" {
+                    prop = prop.with_param("VALUE", "text");
                 }
+                card.props.push(prop);
+                card.props.len() - 1
             };
             set_item_value(card, idx, item);
             let mut kind = item.r#type.as_str();
@@ -538,17 +532,14 @@ pub fn apply(card: &mut VCard, new: &View) -> Result<(), String> {
         if parts.iter().all(|p| p.trim().is_empty()) {
             continue;
         }
-        let idx = match a.r#ref {
-            Some(idx) => {
-                if managed.get(&idx) != Some(&List::Address) || !seen.insert(idx) {
-                    return Err("the contact changed while it was being edited".into());
-                }
-                idx
+        let idx = if let Some(idx) = a.r#ref {
+            if managed.get(&idx) != Some(&List::Address) || !seen.insert(idx) {
+                return Err("the contact changed while it was being edited".into());
             }
-            None => {
-                card.props.push(Prop::new("ADR", ""));
-                card.props.len() - 1
-            }
+            idx
+        } else {
+            card.props.push(Prop::new("ADR", ""));
+            card.props.len() - 1
         };
         let current = padded(&card.props[idx].value, 7);
         let wanted: Vec<String> = parts.iter().map(|p| p.trim().to_string()).collect();
@@ -564,7 +555,7 @@ pub fn apply(card: &mut VCard, new: &View) -> Result<(), String> {
     }
 
     // Entries the editor no longer lists were deleted there.
-    for (&idx, _) in &managed {
+    for &idx in managed.keys() {
         if !seen.contains(&idx) {
             dead.insert(idx);
             if let Some((label_idx, _)) = card.label_of(idx) {
@@ -577,7 +568,7 @@ pub fn apply(card: &mut VCard, new: &View) -> Result<(), String> {
     let name_changed = (&new.prefix, &new.given, &new.middle, &new.family, &new.suffix)
         != (&old.prefix, &old.given, &old.middle, &old.family, &old.suffix);
     if name_changed || card.get("N").is_none() {
-        let mut parts = card.value("N").map(|n| padded(n, 5)).unwrap_or_else(|| vec![String::new(); 5]);
+        let mut parts = card.value("N").map_or_else(|| vec![String::new(); 5], |n| padded(n, 5));
         for (slot, val) in [(0, &new.family), (1, &new.given), (2, &new.middle), (3, &new.prefix), (4, &new.suffix)] {
             parts[slot] = val.trim().to_string();
         }

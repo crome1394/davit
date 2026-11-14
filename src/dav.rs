@@ -1,4 +1,4 @@
-//! CardDAV (RFC 6352) over WebDAV: what DAVx5 and other sync clients talk.
+//! `CardDAV` (RFC 6352) over `WebDAV`: what `DAVx5` and other sync clients talk.
 //!
 //! Layout under `/dav/`:
 //!
@@ -54,7 +54,7 @@ fn target(path: &str) -> Target {
     };
     let p: Vec<&str> = parts.iter().map(String::as_str).collect();
     match p.as_slice() {
-        [] | ["principals"] | ["addressbooks"] => Target::Root,
+        [] | ["principals" | "addressbooks"] => Target::Root,
         ["principals", u] => Target::Principal((*u).into()),
         ["addressbooks", u] => Target::Home((*u).into()),
         ["addressbooks", u, b] => Target::Book((*u).into(), (*b).into()),
@@ -303,7 +303,7 @@ fn unauthorized() -> Response {
 
 /// Sync clients sign in with a sync (app) password, never the account
 /// password: that one can be protected by a second step, which clients like
-/// DAVx5 cannot perform.
+/// `DAVx5` cannot perform.
 fn authenticate(state: &State, headers: &HeaderMap, client: &Client) -> Result<db::User, Response> {
     let Some((name, password)) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(auth::basic)
     else {
@@ -387,9 +387,8 @@ fn dispatch(
     if target == Target::Unknown {
         return plain(StatusCode::NOT_FOUND, "Not found");
     }
-    let text = match std::str::from_utf8(body) {
-        Ok(t) => t,
-        Err(_) => return plain(StatusCode::BAD_REQUEST, "The request body is not UTF-8"),
+    let Ok(text) = std::str::from_utf8(body) else {
+        return plain(StatusCode::BAD_REQUEST, "The request body is not UTF-8");
     };
     let conn = state.db.lock();
     let result = match method.as_str() {
@@ -579,7 +578,8 @@ fn all_or_any(el: &Element, results: impl Iterator<Item = bool>) -> bool {
     if results.peek().is_none() {
         return true;
     }
-    if el.attr("test") == Some("allof") { results.fold(true, |a, b| a && b) } else { results.fold(false, |a, b| a || b) }
+    // Every result is evaluated either way; filters have no side effects.
+    if el.attr("test") == Some("allof") { results.all(|r| r) } else { results.any(|r| r) }
 }
 
 fn text_match(el: &Element, value: &str) -> bool {
@@ -638,7 +638,7 @@ fn etag_header(etag: &str) -> HeaderValue {
     HeaderValue::from_str(&format!("\"{etag}\"")).expect("etags are hex")
 }
 
-/// Does an `If-Match` / `If-None-Match` value name this ETag?
+/// Does an `If-Match` / `If-None-Match` value name this `ETag`?
 fn names_etag(header: &str, etag: &str) -> bool {
     header.split(',').map(|t| t.trim().trim_start_matches("W/").trim_matches('"')).any(|t| t == "*" || t == etag)
 }
@@ -659,7 +659,7 @@ fn get(conn: &Conn, user: &db::User, target: &Target) -> Outcome {
     Ok(res)
 }
 
-/// A short name for the client, for history and trash ("sync: DAVx5").
+/// A short name for the client, for history and trash ("sync: `DAVx5`").
 fn source(client: &Client) -> String {
     let app: String = client.agent.split(['/', ' ', '(']).next().unwrap_or("").chars().take(40).collect();
     if app.is_empty() { "sync".into() } else { format!("sync: {app}") }

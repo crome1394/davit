@@ -816,7 +816,7 @@ async fn restore_history(AxState(state): AxState<State>, auth: Auth, Path(id): P
 
 // ------------------------------------------------------ merge duplicates
 
-fn find(parent: &mut Vec<usize>, i: usize) -> usize {
+fn find(parent: &mut [usize], i: usize) -> usize {
     let mut root = i;
     while parent[root] != root {
         root = parent[root];
@@ -868,9 +868,9 @@ async fn duplicates(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i6
         }
     }
     let mut sets: HashMap<usize, Vec<i64>> = HashMap::new();
-    for i in 0..list.len() {
+    for (i, c) in list.iter().enumerate() {
         let root = find(&mut parent, i);
-        sets.entry(root).or_default().push(list[i].id);
+        sets.entry(root).or_default().push(c.id);
     }
     let mut groups: Vec<Vec<i64>> = sets.into_values().filter(|g| g.len() > 1).collect();
     groups.sort();
@@ -991,13 +991,10 @@ async fn import(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i64>, 
         if wanted != v.labels {
             contact::set_categories(&mut card, &wanted, v.starred);
         }
-        let uid = match card.uid() {
-            Some(u) => u,
-            None => {
-                let u = uuid::Uuid::new_v4().to_string();
-                card.props.push(vcard::Prop::new("UID", u.clone()));
-                u
-            }
+        let uid = if let Some(u) = card.uid() { u } else {
+            let u = uuid::Uuid::new_v4().to_string();
+            card.props.push(vcard::Prop::new("UID", u.clone()));
+            u
         };
         let existing = db::card_by_uid(&conn, book.id, &uid)?;
         let href = match &existing {

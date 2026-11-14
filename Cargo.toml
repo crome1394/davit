@@ -2,6 +2,10 @@
 name = "davit"
 version = "0.1.0"
 edition = "2024"
+# let-chains (`if let … && …`) need 1.88
+rust-version = "1.88"
+license = "MIT"
+description = "A self-hosted contacts server: CardDAV sync plus a web UI, in one small binary"
 
 [dependencies]
 age = "0.12.1"
@@ -35,3 +39,37 @@ zip = { version = "9.5.1", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = true
+
+# Pedantic Clippy lints are on, so new warnings show up while working. The few
+# that don't fit this project are allowed here, each for a stated reason.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# An application, not a library: error and panic docs on every fn add noise.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+# Request handlers and the vCard mapping read best as one sequence each.
+too_many_lines = "allow"
+# SQL column lists and JSON bodies are long by nature.
+too_many_arguments = "allow"
+# Field names mirror the JSON the web UI sends.
+struct_excessive_bools = "allow"
+# Counts and sizes shown to people; exactness at 2^52 doesn't matter.
+cast_precision_loss = "allow"
+# Async handlers without an await still must be async for the router.
+unused_async = "allow"
+# Handlers of one router share a signature even when one cannot fail.
+unnecessary_wraps = "allow"
+# XML is assembled with format!; write! on a String reads worse and gains nothing here.
+format_push_string = "allow"
+# A refused request is returned as a ready response; boxing it buys nothing.
+result_large_err = "allow"
+# Builder-style helpers on Prop are only ever used chained.
+return_self_not_must_use = "allow"
+# Backup names are generated here, always lower-case.
+case_sensitive_file_extension_comparisons = "allow"

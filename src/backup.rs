@@ -107,23 +107,20 @@ pub fn create(conn: &Connection, dir: &Path, passphrase: Option<&str>, tag: &str
             }
         }
         zip.finish()?.sync_all()?;
-        let name = match passphrase {
-            Some(pass) => {
-                let name = format!("{base}.zip.age");
-                let mut recipient = age::scrypt::Recipient::new(SecretString::from(pass.to_owned()));
-                recipient.set_work_factor(WORK_FACTOR);
-                let enc = age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
-                let mut out = enc.wrap_output(private_file(&dir.join(&name))?)?;
-                io::copy(&mut File::open(&zip_tmp)?, &mut out)?;
-                out.finish()?.sync_all()?;
-                name
-            }
-            None => {
-                let name = format!("{base}.zip");
-                fs::rename(&zip_tmp, dir.join(&name))?;
-                name
-            }
+        let name = if let Some(pass) = passphrase {
+            let name = format!("{base}.zip.age");
+            let mut recipient = age::scrypt::Recipient::new(SecretString::from(pass.to_owned()));
+            recipient.set_work_factor(WORK_FACTOR);
+            let enc = age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let mut out = enc.wrap_output(private_file(&dir.join(&name))?)?;
+            io::copy(&mut File::open(&zip_tmp)?, &mut out)?;
+            out.finish()?.sync_all()?;
+            name
+        } else {
+            let name = format!("{base}.zip");
+            fs::rename(&zip_tmp, dir.join(&name))?;
+            name
         };
         Ok(name)
     })();
@@ -204,12 +201,15 @@ pub struct Restored {
     pub failed: Vec<String>,
 }
 
+/// One address book in a backup: (slug, display name, cards as (file name, text)).
+type BookInBackup = (String, String, Vec<(String, String)>);
+
 impl Opened {
-    /// The user's cards in the backup: book slug → (display name, cards).
-    fn contacts_of(&mut self, username: &str) -> Result<Vec<(String, String, Vec<(String, String)>)>> {
+    /// The user's cards in the backup, per address book.
+    fn contacts_of(&mut self, username: &str) -> Result<Vec<BookInBackup>> {
         let prefix = format!("contacts/{username}/");
-        let names: Vec<String> = self.zip.file_names().flatten().map(|n| n.into_owned()).filter(|n| n.starts_with(&prefix)).collect();
-        let mut books: Vec<(String, String, Vec<(String, String)>)> = Vec::new();
+        let names: Vec<String> = self.zip.file_names().flatten().map(std::borrow::Cow::into_owned).filter(|n| n.starts_with(&prefix)).collect();
+        let mut books: Vec<BookInBackup> = Vec::new();
         for full in names {
             let rest = &full[prefix.len()..];
             let Some((slug, file)) = rest.split_once('/') else { continue };
@@ -218,12 +218,9 @@ impl Opened {
             }
             let mut text = String::new();
             self.zip.by_name(&full)?.take(64 * 1024 * 1024).read_to_string(&mut text).with_context(|| format!("reading {full}"))?;
-            let at = match books.iter().position(|b| b.0 == slug) {
-                Some(i) => i,
-                None => {
-                    books.push((slug.to_string(), slug.to_string(), Vec::new()));
-                    books.len() - 1
-                }
+            let at = if let Some(i) = books.iter().position(|b| b.0 == slug) { i } else {
+                books.push((slug.to_string(), slug.to_string(), Vec::new()));
+                books.len() - 1
             };
             if file == ".name" {
                 books[at].1 = text;

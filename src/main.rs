@@ -24,7 +24,42 @@ Usage:
 
 Settings come from DAVIT_* environment variables; see davit.env.example.";
 
+/// Reads `DAVIT_*=value` lines from the settings file the service uses
+/// (`/etc/davit.env`, or `DAVIT_ENV_FILE`), so commands typed in a shell see
+/// the same settings as the server. Variables already set win.
+fn load_env_file() {
+    let path = std::env::var("DAVIT_ENV_FILE").unwrap_or_else(|_| "/etc/davit.env".into());
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    for line in text.lines() {
+        let line = line.trim();
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim();
+        if line.starts_with('#') || !(key.starts_with("DAVIT_") || key == "RUST_LOG") || std::env::var_os(key).is_some() {
+            continue;
+        }
+        let value = value.trim().trim_matches('"');
+        // Safe: nothing else is running yet; this is the first thing main does.
+        unsafe { std::env::set_var(key, value) };
+    }
+}
+
+/// A command run as root would leave root-owned files in the service's data
+/// folder, and the service could then no longer write there.
+fn refuse_wrong_owner(cfg: &Config) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(data), Ok(me)) = (std::fs::metadata(&cfg.data), std::fs::metadata("/proc/self")) else { return Ok(()) };
+    if data.uid() != me.uid() {
+        bail!(
+            "{} belongs to another user. Run this as that user, for example:\n  runuser -u davit -- davit {}",
+            cfg.data.display(),
+            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
+        );
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    load_env_file();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -51,6 +86,7 @@ fn main() -> Result<()> {
 }
 
 fn open_db(cfg: &Config) -> Result<rusqlite::Connection> {
+    refuse_wrong_owner(cfg)?;
     make_private_dir(&cfg.data)?;
     db::open(&cfg.db_path())
 }
@@ -148,6 +184,7 @@ fn backup_now() -> Result<()> {
 
 fn restore(file: &str) -> Result<()> {
     let cfg = Config::from_env()?;
+    refuse_wrong_owner(&cfg)?;
     let kept = backup::restore_database(&cfg.data, Path::new(file), cfg.backup_passphrase.as_deref())?;
     println!("Restored. The previous database is kept at {}", kept.display());
     std::io::stdout().flush()?;

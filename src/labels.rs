@@ -1,6 +1,6 @@
 //! Labels (contact groups).
 //!
-//! Sync clients store groups in one of two ways, and DAVx5 lets the user
+//! Sync clients store groups in one of two ways, and `DAVx5` lets the user
 //! pick either: as `CATEGORIES` on each contact, or as separate "group"
 //! cards listing their members. Davit reads both, so labels show up
 //! whichever way the phone is set. When writing, a label that already has a
@@ -254,6 +254,6 @@ mod tests {
         delete(&conn, book, "Crew", "t").unwrap();
         assert!(groups(&conn, book).unwrap().is_empty());
         delete(&conn, book, "Pals", "t").unwrap();
-        assert!(labels_of(&conn, book, "a").is_empty());
+        assert_eq!(labels_of(&conn, book, "a"), [] as [std::string::String; 0]);
     }
 }

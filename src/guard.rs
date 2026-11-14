@@ -58,7 +58,7 @@ fn host_allowed(cfg: &Config, host: &str) -> bool {
         return true;
     }
     let name = host_name(host);
-    name == "localhost" || name.parse::<IpAddr>().is_ok() || cfg.hosts.iter().any(|h| *h == name)
+    name == "localhost" || name.parse::<IpAddr>().is_ok() || cfg.hosts.contains(&name)
 }
 
 fn refuse(status: StatusCode, text: &'static str) -> Response {
@@ -73,7 +73,9 @@ pub async fn guard(AxState(state): AxState<State>, mut req: Request, next: Next)
         .get::<ConnectInfo<SocketAddr>>()
         .map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |c| c.0.ip());
     let peer = canonical(peer);
-    if !cfg.allow_from.is_empty() && !cfg.allow_from.iter().any(|n| n.contains(peer)) {
+    // Programs on the server itself (the install script's health check, a
+    // local proxy) may always connect.
+    if !cfg.allow_from.is_empty() && !peer.is_loopback() && !cfg.allow_from.iter().any(|n| n.contains(peer)) {
         tracing::warn!("refused connection from {peer}: not in DAVIT_ALLOW_FROM");
         return refuse(StatusCode::FORBIDDEN, "Forbidden");
     }

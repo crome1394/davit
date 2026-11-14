@@ -1110,7 +1110,7 @@ mod tests {
         let (conn, book) = setup();
         let p = put_card(&conn, book, "n.vcf", "BEGIN:VCARD\nVERSION:3.0\nFN:No Uid\nEND:VCARD\n", "test").unwrap();
         assert!(!p.verbatim);
-        assert!(!card_by_href(&conn, book, "n.vcf").unwrap().unwrap().uid.is_empty());
+        assert_ne!(card_by_href(&conn, book, "n.vcf").unwrap().unwrap().uid, "");
     }
 
     #[test]

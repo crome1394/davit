@@ -101,7 +101,7 @@ pub fn new_app_password() -> (String, String) {
 
 /// Hash of a sync password as typed (dashes and spaces are optional).
 pub fn app_password_hash(typed: &str) -> String {
-    let clean: String = typed.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
+    let clean: String = typed.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
     sha256_hex(&format!("davit-app:{clean}"))
 }
 
@@ -155,7 +155,7 @@ pub fn new_recovery_codes() -> (Vec<String>, String) {
 }
 
 fn recovery_hash(code: &str) -> String {
-    let clean: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
+    let clean: String = code.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
     sha256_hex(&format!("davit-recovery:{clean}"))
 }
 

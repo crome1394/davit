@@ -1,4 +1,4 @@
-//! The small amount of XML WebDAV needs: request bodies read into a tree
+//! The small amount of XML `WebDAV` needs: request bodies read into a tree
 //! with namespaces resolved, and escaping for what is written back.
 //!
 //! Document type declarations are refused outright and only the five

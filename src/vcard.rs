@@ -392,7 +392,7 @@ impl std::fmt::Display for ParseError {
 }
 impl std::error::Error for ParseError {}
 
-/// Parses text holding exactly one vCard (what a CardDAV client uploads).
+/// Parses text holding exactly one vCard (what a `CardDAV` client uploads).
 pub fn parse_one(text: &str) -> Result<VCard, ParseError> {
     let mut cards = parse_all(text)?;
     match cards.len() {
