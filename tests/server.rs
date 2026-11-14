@@ -1,0 +1,328 @@
+//! Drives the whole router the way a sync client and the web UI do.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use base64::Engine as _;
+use davit::{App, State, auth, config::Config, db};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+struct Server {
+    app: Router,
+    state: State,
+    basic: String,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const PASSWORD: &str = "correct horse battery";
+
+fn server() -> Server {
+    let dir = std::env::temp_dir().join(format!("davit-it-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conn = db::open(&dir.join("davit.db")).unwrap();
+    let uid = db::create_user(&conn, "ada", &auth::hash_password(PASSWORD).unwrap(), false).unwrap();
+    db::create_user(&conn, "bob", "x", false).unwrap();
+    let (shown, hash) = auth::new_app_password();
+    db::create_app_password(&conn, uid, "phone", &hash).unwrap();
+    let state = App::new(Config::for_tests(dir.clone()), conn);
+    let basic = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("ada:{shown}")));
+    Server { app: davit::router(state.clone()), state, basic, dir }
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: String,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|_| panic!("not JSON: {}", self.body))
+    }
+    fn etag(&self) -> String {
+        self.headers[header::ETAG].to_str().unwrap().to_string()
+    }
+}
+
+impl Server {
+    async fn send(&self, req: Request<Body>) -> Reply {
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let (parts, body) = res.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        Reply { status: parts.status, headers: parts.headers, body: String::from_utf8_lossy(&bytes).into_owned() }
+    }
+
+    /// A sync-client request, signed in with the sync password.
+    async fn dav(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+        let mut req = Request::builder().method(method).uri(path).header(header::AUTHORIZATION, &self.basic);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        self.send(req.body(Body::from(body.to_string())).unwrap()).await
+    }
+
+    async fn login(&self) -> String {
+        let r = self.api("POST", "/api/login", "", json!({ "username": "ada", "password": PASSWORD })).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let cookie = r.headers[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
+        cookie.split(';').next().unwrap().to_string()
+    }
+
+    async fn api(&self, method: &str, path: &str, cookie: &str, body: Value) -> Reply {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::COOKIE, cookie)
+            .header("x-davit", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(if body.is_null() { String::new() } else { body.to_string() }))
+            .unwrap();
+        self.send(req).await
+    }
+}
+
+const BOOK: &str = "/dav/addressbooks/ada/contacts/";
+
+const CARD: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nPRODID:-//Phone//EN\r\nUID:card-1\r\nFN:Ada Lovelace\r\nN:Lovelace;Ada;;;\r\nTEL;TYPE=CELL:+1 555 0100\r\nX-PHONE-ONLY;WEIRD=\"a;b\":keep me, exactly\r\nitem1.X-ABDATE:2020-01-02\r\nitem1.X-ABLabel:_$!<Anniversary>!$_\r\nEND:VCARD\r\n";
+
+fn propfind(props: &str) -> String {
+    format!(r#"<?xml version="1.0"?><propfind xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop>{props}</prop></propfind>"#)
+}
+
+#[tokio::test]
+async fn discovery_the_way_davx5_does_it() {
+    let s = server();
+    let r = s.send(Request::builder().uri("/.well-known/carddav").body(Body::empty()).unwrap()).await;
+    assert_eq!(r.status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(r.headers[header::LOCATION], "/dav/");
+
+    let r = s.send(Request::builder().method("PROPFIND").uri("/dav/").body(Body::empty()).unwrap()).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert!(r.headers[header::WWW_AUTHENTICATE].to_str().unwrap().starts_with("Basic"));
+
+    let r = s.send(Request::builder().method("OPTIONS").uri("/dav/").body(Body::empty()).unwrap()).await;
+    assert!(r.headers["dav"].to_str().unwrap().contains("addressbook"));
+
+    let r = s.dav("PROPFIND", "/dav/", &[("depth", "0")], &propfind("<current-user-principal/>")).await;
+    assert_eq!(r.status.as_u16(), 207, "{}", r.body);
+    assert!(r.body.contains("<D:current-user-principal><D:href>/dav/principals/ada/</D:href>"), "{}", r.body);
+
+    let r = s.dav("PROPFIND", "/dav/principals/ada/", &[("depth", "0")], &propfind("<C:addressbook-home-set/><x:calendar-home-set xmlns:x=\"urn:ietf:params:xml:ns:caldav\"/>")).await;
+    assert!(r.body.contains("<C:addressbook-home-set><D:href>/dav/addressbooks/ada/</D:href>"), "{}", r.body);
+    assert!(r.body.contains("404 Not Found"), "an unknown property is reported, not an error: {}", r.body);
+
+    let r = s
+        .dav("PROPFIND", "/dav/addressbooks/ada/", &[("depth", "1")], &propfind("<resourcetype/><displayname/><sync-token/><C:supported-address-data/><supported-report-set/>"))
+        .await;
+    assert!(r.body.contains("<D:href>/dav/addressbooks/ada/contacts/</D:href>"), "{}", r.body);
+    assert!(r.body.contains("<C:addressbook/>") && r.body.contains("<D:displayname>Contacts</D:displayname>"));
+    assert!(r.body.contains("urn:x-davit:sync:") && r.body.contains("<D:sync-collection/>"));
+}
+
+#[tokio::test]
+async fn only_the_sync_password_and_only_your_own_tree() {
+    let s = server();
+    let account = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("ada:{PASSWORD}")));
+    let r = s
+        .send(Request::builder().method("PROPFIND").uri("/dav/").header(header::AUTHORIZATION, account).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "the account password does not sync");
+    let r = s.dav("PROPFIND", "/dav/addressbooks/bob/", &[], "").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = s.dav("GET", "/dav/addressbooks/bob/contacts/x.vcf", &[], "").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn upload_download_and_conditions() {
+    let s = server();
+    let path = format!("{BOOK}card-1.vcf");
+    let r = s.dav("PUT", &path, &[("if-none-match", "*"), ("content-type", "text/vcard")], CARD).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let etag = r.etag();
+
+    let r = s.dav("GET", &path, &[], "").await;
+    assert_eq!(r.body, CARD, "returned byte for byte");
+    assert_eq!(r.etag(), etag);
+
+    let r = s.dav("PUT", &path, &[("if-none-match", "*")], CARD).await;
+    assert_eq!(r.status, StatusCode::PRECONDITION_FAILED);
+    let changed = CARD.replace("0100", "0199");
+    let r = s.dav("PUT", &path, &[("if-match", "\"stale\"")], &changed).await;
+    assert_eq!(r.status, StatusCode::PRECONDITION_FAILED);
+    let r = s.dav("PUT", &path, &[("if-match", &etag)], &changed).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_ne!(r.etag(), etag);
+
+    let r = s.dav("PUT", &format!("{BOOK}other.vcf"), &[], CARD).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "same UID under another name");
+    assert!(r.body.contains("no-uid-conflict"));
+    let r = s.dav("PUT", &format!("{BOOK}bad.vcf"), &[], "not a card").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("valid-address-data"));
+}
+
+#[tokio::test]
+async fn incremental_sync() {
+    let s = server();
+    let sync = |token: &str| {
+        format!(r#"<sync-collection xmlns="DAV:"><sync-token>{token}</sync-token><sync-level>1</sync-level><prop><getetag/></prop></sync-collection>"#)
+    };
+    let token_of = |body: &str| body.split("<D:sync-token>").nth(1).unwrap().split('<').next().unwrap().to_string();
+
+    s.dav("PUT", &format!("{BOOK}a.vcf"), &[], &CARD.replace("card-1", "a")).await;
+    s.dav("PUT", &format!("{BOOK}b.vcf"), &[], &CARD.replace("card-1", "b")).await;
+    let r = s.dav("REPORT", BOOK, &[], &sync("")).await;
+    assert_eq!(r.status.as_u16(), 207, "{}", r.body);
+    assert_eq!(r.body.matches("<D:response>").count(), 2);
+    let t1 = token_of(&r.body);
+
+    let r = s.dav("REPORT", BOOK, &[], &sync(&t1)).await;
+    assert_eq!(r.body.matches("<D:response>").count(), 0, "nothing changed");
+
+    s.dav("DELETE", &format!("{BOOK}a.vcf"), &[], "").await;
+    s.dav("PUT", &format!("{BOOK}c.vcf"), &[], &CARD.replace("card-1", "c")).await;
+    let r = s.dav("REPORT", BOOK, &[], &sync(&t1)).await;
+    assert!(r.body.contains("c.vcf</D:href><D:propstat>"), "{}", r.body);
+    assert!(r.body.contains("a.vcf</D:href><D:status>HTTP/1.1 404 Not Found"), "{}", r.body);
+    assert!(!r.body.contains("b.vcf"));
+    assert_ne!(token_of(&r.body), t1);
+
+    let r = s.dav("REPORT", BOOK, &[], &sync("urn:x-davit:sync:999-1")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("valid-sync-token"));
+
+    let multiget = format!(
+        r#"<C:addressbook-multiget xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><getetag/><C:address-data/></prop><href>{BOOK}b.vcf</href><href>{BOOK}gone.vcf</href></C:addressbook-multiget>"#
+    );
+    let r = s.dav("REPORT", BOOK, &[], &multiget).await;
+    assert!(r.body.contains("UID:b") && r.body.contains("gone.vcf</D:href><D:status>HTTP/1.1 404"), "{}", r.body);
+
+    // The deleted card is recoverable.
+    let conn = s.state.db.lock();
+    let book = db::books(&conn, 1).unwrap()[0].id;
+    let trash = db::trash(&conn, book).unwrap();
+    assert_eq!(trash.len(), 1);
+    assert!(trash[0].source.starts_with("sync"));
+}
+
+#[tokio::test]
+async fn web_edit_keeps_what_the_phone_wrote() {
+    let s = server();
+    let path = format!("{BOOK}card-1.vcf");
+    s.dav("PUT", &path, &[], CARD).await;
+    let cookie = s.login().await;
+
+    let session = s.api("GET", "/api/session", &cookie, Value::Null).await.json();
+    let book = session["books"][0]["id"].as_i64().unwrap();
+    let list = s.api("GET", &format!("/api/books/{book}/contacts"), &cookie, Value::Null).await.json();
+    assert_eq!(list["contacts"][0]["name"], "Ada Lovelace");
+    let id = list["contacts"][0]["id"].as_i64().unwrap();
+
+    let mut got = s.api("GET", &format!("/api/contacts/{id}"), &cookie, Value::Null).await.json();
+    assert_eq!(got["contact"]["dates"][0]["type"], "anniversary");
+    let etag = got["etag"].as_str().unwrap().to_string();
+    got["contact"]["phones"][0]["value"] = json!("+1 555 0142");
+    got["contact"]["emails"] = json!([{ "type": "work", "value": "ada@example.com" }]);
+    let body = json!({ "etag": etag, "contact": got["contact"] });
+    let r = s.api("PUT", &format!("/api/contacts/{id}"), &cookie, body.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let synced = s.dav("GET", &path, &[], "").await.body;
+    assert!(synced.contains("TEL;TYPE=CELL:+1 555 0142\r\n"), "{synced}");
+    assert!(synced.contains("EMAIL;TYPE=WORK:ada@example.com\r\n"), "{synced}");
+    for kept in ["PRODID:-//Phone//EN\r\n", "X-PHONE-ONLY;WEIRD=\"a;b\":keep me, exactly\r\n", "item1.X-ABDATE:2020-01-02\r\n", "item1.X-ABLabel:_$!<Anniversary>!$_\r\n"] {
+        assert!(synced.contains(kept), "lost {kept:?} in {synced}");
+    }
+
+    // Saving again from the stale copy must not overwrite.
+    let r = s.api("PUT", &format!("/api/contacts/{id}"), &cookie, body).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.json()["conflict"], true);
+
+    // Delete in the web UI, and the phone learns about it; undo brings it back.
+    let r = s.api("POST", &format!("/api/books/{book}/delete"), &cookie, json!({ "ids": [id] })).await.json();
+    assert_eq!(s.dav("GET", &path, &[], "").await.status, StatusCode::NOT_FOUND);
+    s.api("POST", &format!("/api/books/{book}/trash/restore"), &cookie, json!({ "ids": r["trash"] })).await;
+    assert_eq!(s.dav("GET", &path, &[], "").await.body, synced);
+}
+
+#[tokio::test]
+async fn web_requests_need_a_session_and_the_cross_site_header() {
+    let s = server();
+    let r = s.api("GET", "/api/session", "", Value::Null).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let cookie = s.login().await;
+    let no_header = Request::builder()
+        .method("POST")
+        .uri("/api/logout")
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(s.send(no_header).await.status, StatusCode::FORBIDDEN);
+    let cross = Request::builder()
+        .method("POST")
+        .uri("/api/logout")
+        .header(header::COOKIE, &cookie)
+        .header("x-davit", "1")
+        .header(header::HOST, "contacts.example.com")
+        .header(header::ORIGIN, "https://evil.example.net")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(s.send(cross).await.status, StatusCode::FORBIDDEN);
+    let r = s.api("GET", "/api/health", "", Value::Null).await;
+    assert!(r.headers.contains_key(header::CONTENT_SECURITY_POLICY));
+    assert_eq!(s.api("POST", "/api/logout", &cookie, Value::Null).await.status, StatusCode::OK);
+    assert_eq!(s.api("GET", "/api/session", &cookie, Value::Null).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn wrong_passwords_lock_out() {
+    let s = server();
+    for _ in 0..6 {
+        let r = s.api("POST", "/api/login", "", json!({ "username": "ada", "password": "wrong wrong wrong" })).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    }
+    let r = s.api("POST", "/api/login", "", json!({ "username": "ada", "password": PASSWORD })).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "even the right password waits");
+}
+
+#[tokio::test]
+async fn import_labels_merge_and_export() {
+    let s = server();
+    let cookie = s.login().await;
+    let book = s.api("GET", "/api/session", &cookie, Value::Null).await.json()["books"][0]["id"].as_i64().unwrap();
+    let file = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Grace Hopper\r\nN:Hopper;Grace;;;\r\nEMAIL:grace@example.com\r\nCATEGORIES:myContacts,Navy\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nN:Hopper;Grace\r\nTEL;CELL:555 0101\r\nEMAIL:GRACE@example.com\r\nEND:VCARD\r\nBEGIN:VCARD\r\nbroken\r\n";
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/books/{book}/import?label=Imported"))
+        .header(header::COOKIE, &cookie)
+        .header("x-davit", "1")
+        .body(Body::from(file))
+        .unwrap();
+    let r = s.send(req).await.json();
+    assert_eq!((r["created"].as_i64(), r["failedCount"].as_i64()), (Some(2), Some(1)), "{r}");
+
+    let list = s.api("GET", &format!("/api/books/{book}/contacts"), &cookie, Value::Null).await.json();
+    assert_eq!(list["labels"], json!(["Imported", "Navy"]), "myContacts is dropped");
+    let dupes = s.api("GET", &format!("/api/books/{book}/duplicates"), &cookie, Value::Null).await.json();
+    let group = dupes["groups"][0].clone();
+    assert_eq!(group.as_array().unwrap().len(), 2);
+    let merged = s.api("POST", &format!("/api/books/{book}/merge"), &cookie, json!({ "ids": group })).await.json();
+    let c = s.api("GET", &format!("/api/contacts/{}", merged["id"]), &cookie, Value::Null).await.json();
+    assert_eq!(c["contact"]["emails"].as_array().unwrap().len(), 1);
+    assert_eq!(c["contact"]["phones"][0]["value"], "555 0101");
+
+    let out = s.api("GET", &format!("/api/books/{book}/export"), &cookie, Value::Null).await;
+    assert_eq!(out.body.matches("BEGIN:VCARD").count(), 1);
+    assert!(out.headers[header::CONTENT_DISPOSITION].to_str().unwrap().contains(".vcf"));
+}

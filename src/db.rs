@@ -883,14 +883,17 @@ fn remember(conn: &Connection, book_id: i64, uid: &str, name: &str, text: &str, 
 }
 
 /// Moves a card to the trash and leaves a tombstone for sync clients.
-pub fn delete_card(conn: &Connection, book_id: i64, href: &str, source: &str) -> Result<bool> {
+/// Returns the trash entry's id (for "Undo"), or `None` if there was no
+/// such card.
+pub fn delete_card(conn: &Connection, book_id: i64, href: &str, source: &str) -> Result<Option<i64>> {
     let tx = conn.unchecked_transaction()?;
-    let Some(card) = card_by_href(&tx, book_id, href)? else { return Ok(false) };
+    let Some(card) = card_by_href(&tx, book_id, href)? else { return Ok(None) };
     let rev = bump(&tx, book_id)?;
     tx.execute(
         "INSERT INTO trash(book_id, href, uid, name, vcard, deleted, source) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![book_id, href, card.uid, card.name, card.vcard, now(), source],
     )?;
+    let trash_id = tx.last_insert_rowid();
     tx.execute("DELETE FROM cards WHERE id = ?1", [card.id])?;
     tx.execute(
         "INSERT INTO tombstones(book_id, href, rev) VALUES (?1,?2,?3)
@@ -898,7 +901,7 @@ pub fn delete_card(conn: &Connection, book_id: i64, href: &str, source: &str) ->
         params![book_id, href, rev],
     )?;
     tx.commit()?;
-    Ok(true)
+    Ok(Some(trash_id))
 }
 
 // ---------------------------------------------------------------- trash
@@ -1116,8 +1119,8 @@ mod tests {
         put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
         let before = changes_since(&conn, book, 0).unwrap();
         assert_eq!((before.0.len(), before.1.len()), (1, 0));
-        assert!(delete_card(&conn, book, "a.vcf", "test").unwrap());
-        assert!(!delete_card(&conn, book, "a.vcf", "test").unwrap());
+        assert!(delete_card(&conn, book, "a.vcf", "test").unwrap().is_some());
+        assert!(delete_card(&conn, book, "a.vcf", "test").unwrap().is_none());
         let after = changes_since(&conn, book, 0).unwrap();
         assert_eq!((after.0.len(), after.1), (0, vec!["a.vcf".to_string()]));
         let t = trash(&conn, book).unwrap();
