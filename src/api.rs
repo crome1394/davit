@@ -28,15 +28,15 @@ pub struct ApiError {
     body: Value,
 }
 
-fn err(status: StatusCode, message: &str) -> ApiError {
+pub(crate) fn err(status: StatusCode, message: &str) -> ApiError {
     ApiError { status, body: json!({ "error": message }) }
 }
 
-fn bad(message: &str) -> ApiError {
+pub(crate) fn bad(message: &str) -> ApiError {
     err(StatusCode::BAD_REQUEST, message)
 }
 
-fn missing() -> ApiError {
+pub(crate) fn missing() -> ApiError {
     err(StatusCode::NOT_FOUND, "Not found.")
 }
 
@@ -62,9 +62,9 @@ impl From<db::PutError> for ApiError {
     }
 }
 
-type R<T = Json<Value>> = Result<T, ApiError>;
+pub(crate) type R<T = Json<Value>> = Result<T, ApiError>;
 
-fn ok(v: Value) -> R {
+pub(crate) fn ok(v: Value) -> R {
     Ok(Json(v))
 }
 
@@ -466,7 +466,7 @@ fn has_substance(v: &contact::View) -> bool {
 const EMPTY_CONTACT: &str = "Add a name, a company, an email address or a phone number.";
 const CONFLICT: &str = "This contact was changed somewhere else while you were editing. Reload it to see the current version.";
 
-fn conflict() -> ApiError {
+pub(crate) fn conflict() -> ApiError {
     ApiError { status: StatusCode::CONFLICT, body: json!({ "error": CONFLICT, "conflict": true }) }
 }
 
