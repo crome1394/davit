@@ -83,8 +83,12 @@ reason: the code is published, and the next person may expose it.
 
 **Every write is consistent, and all-or-nothing**
 - Every write to a card goes through `db::put_card`, `db::delete_card` or
-  `db::move_card`. They keep the revision, tombstones, history and trash
-  consistent; a direct `UPDATE cards` breaks sync.
+  `db::move_card`, and every write to an event through `cal::put_event` or
+  `cal::delete_event`. They keep the revision, tombstones, history and
+  trash consistent; a direct `UPDATE` breaks sync.
+- Events follow every rule here that speaks of contacts: stored exactly as
+  sent, changed line by line, never deleted without a way back. Keep
+  `untouched_calendar_round_trips_byte_for_byte` passing.
 - Writes that belong together go in `db::atomic` (it nests). Never open a
   transaction any other way on the shared connection, and never leave an
   operation able to stop halfway with some of its writes kept.
@@ -105,7 +109,7 @@ reason: the code is published, and the next person may expose it.
   database from the previous version.
 
 **Sync must stay correct**
-- `/dav/` follows RFC 4918, 6352, 6578 and 5397. Check a change against the
+- `/dav/` follows RFC 4918, 6352, 4791, 6578 and 5397. Check a change against the
   RFC and against what DAVx5 actually sends, and extend `tests/server.rs`.
 - An unknown property in `PROPFIND` gets a `404` propstat, not an error.
 - Labels must keep working under both DAVx5 group methods (`labels.rs`).

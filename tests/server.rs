@@ -122,7 +122,7 @@ async fn discovery_the_way_davx5_does_it() {
     assert_eq!(r.status.as_u16(), 207, "{}", r.body);
     assert!(r.body.contains("<D:current-user-principal><D:href>/dav/principals/ada/</D:href>"), "{}", r.body);
 
-    let r = s.dav("PROPFIND", "/dav/principals/ada/", &[("depth", "0")], &propfind("<C:addressbook-home-set/><x:calendar-home-set xmlns:x=\"urn:ietf:params:xml:ns:caldav\"/>")).await;
+    let r = s.dav("PROPFIND", "/dav/principals/ada/", &[("depth", "0")], &propfind("<C:addressbook-home-set/><x:made-up-property xmlns:x=\"urn:example:nobody\"/>")).await;
     assert!(r.body.contains("<C:addressbook-home-set><D:href>/dav/addressbooks/ada/</D:href>"), "{}", r.body);
     assert!(r.body.contains("404 Not Found"), "an unknown property is reported, not an error: {}", r.body);
 
@@ -577,5 +577,183 @@ async fn conditional_get_paged_sync_and_move() {
     assert_eq!(s.dav("MOVE", &format!("{BOOK}3.vcf"), &[("Destination", "/dav/addressbooks/bob/contacts/x.vcf")], "").await.status, StatusCode::FORBIDDEN);
     assert_eq!(s.dav("COPY", &format!("{BOOK}3.vcf"), &[("Destination", &format!("{BOOK}copy.vcf"))], "").await.status, StatusCode::CONFLICT);
     assert!(s.dav("GET", &format!("{BOOK}3.vcf"), &[], "").await.body.contains("Person 3"));
+}
+
+// ------------------------------------------------------------ calendars
+
+const CAL: &str = "/dav/calendars/ada/calendar/";
+
+fn event(uid: &str, summary: &str, lines: &str) -> String {
+    format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Phone//EN\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20260101T000000Z\r\n{lines}SUMMARY:{summary}\r\nX-PHONE-ONLY;ODD=\"a;b\":keep me, exactly\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+}
+
+#[tokio::test]
+async fn calendar_discovery_the_way_davx5_does_it() {
+    let s = server();
+    let r = s.dav("PROPFIND", "/.well-known/caldav", &[], "").await;
+    assert_eq!((r.status, r.headers[header::LOCATION].to_str().unwrap()), (StatusCode::MOVED_PERMANENTLY, "/dav/"));
+    let r = s.dav("OPTIONS", "/dav/", &[], "").await;
+    assert!(r.headers["dav"].to_str().unwrap().contains("calendar-access"));
+
+    // Who am I, and where are my calendars?
+    let ask = r#"<propfind xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><current-user-principal/><C:calendar-home-set/></prop></propfind>"#;
+    let r = s.dav("PROPFIND", "/dav/principals/ada/", &[("Depth", "0")], ask).await;
+    assert!(r.body.contains("<CAL:calendar-home-set><D:href>/dav/calendars/ada/</D:href>"), "{}", r.body);
+
+    // What is in there, and what may it hold?
+    let ask = r#"<propfind xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:A="http://apple.com/ns/ical/" xmlns:CS="http://calendarserver.org/ns/">
+        <prop><resourcetype/><displayname/><A:calendar-color/><C:supported-calendar-component-set/><current-user-privilege-set/><CS:getctag/><sync-token/><C:source/></prop></propfind>"#;
+    let r = s.dav("PROPFIND", "/dav/calendars/ada/", &[("Depth", "1")], ask).await;
+    assert_eq!(r.status.as_u16(), 207);
+    assert!(r.body.contains("<D:href>/dav/calendars/ada/calendar/</D:href>") && r.body.contains("<CAL:calendar/>"), "{}", r.body);
+    assert!(r.body.contains("<CAL:comp name=\"VEVENT\"/>") && !r.body.contains("VTODO"), "events only: {}", r.body);
+    assert!(r.body.contains("<D:write-content/>") && r.body.contains("urn:x-davit:sync:"));
+    // No colour yet, and an unknown property: both "not found", not an error.
+    assert!(r.body.contains("404 Not Found") && r.body.contains("calendar-color"));
+
+    // Another account's calendars are out of reach, and an address book is not a calendar.
+    assert_eq!(s.dav("PROPFIND", "/dav/calendars/bob/", &[], "").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(s.dav("PROPFIND", "/dav/calendars/ada/contacts/", &[], "").await.status, StatusCode::NOT_FOUND);
+    // Signing in is the same as for contacts: no password, no answer.
+    let req = Request::builder().method("PROPFIND").uri(CAL).body(Body::empty()).unwrap();
+    assert_eq!(s.send(req).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn events_upload_download_and_conditions() {
+    let s = server();
+    let lunch = event("ev-1", "Lunch", "DTSTART;TZID=Europe/Berlin:20260314T120000\r\nDTEND;TZID=Europe/Berlin:20260314T130000\r\n");
+    let r = s.dav("PUT", &format!("{CAL}ev-1.ics"), &[("If-None-Match", "*"), ("Content-Type", "text/calendar")], &lunch).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let etag = r.etag();
+    // Exactly what was sent comes back, so the phone's copy stays current.
+    let got = s.dav("GET", &format!("{CAL}ev-1.ics"), &[], "").await;
+    assert_eq!((got.body.as_str(), got.etag()), (lunch.as_str(), etag.clone()));
+    assert!(got.headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/calendar"));
+    assert_eq!(s.dav("GET", &format!("{CAL}ev-1.ics"), &[("If-None-Match", &etag)], "").await.status, StatusCode::NOT_MODIFIED);
+
+    // Creating over it, or changing it from a stale copy, is refused.
+    assert_eq!(s.dav("PUT", &format!("{CAL}ev-1.ics"), &[("If-None-Match", "*")], &lunch).await.status, StatusCode::PRECONDITION_FAILED);
+    let later = lunch.replace("T120000", "T123000");
+    assert_eq!(s.dav("PUT", &format!("{CAL}ev-1.ics"), &[("If-Match", "\"stale\"")], &later).await.status, StatusCode::PRECONDITION_FAILED);
+    let r = s.dav("PUT", &format!("{CAL}ev-1.ics"), &[("If-Match", &etag)], &later).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_ne!(r.etag(), etag);
+
+    // The same event under a second name, a task, and junk are all refused,
+    // each with the reason clients look for; nothing of them is stored.
+    let r = s.dav("PUT", &format!("{CAL}copy.ics"), &[], &lunch).await;
+    assert!(r.status == StatusCode::CONFLICT && r.body.contains("no-uid-conflict") && r.body.contains("ev-1.ics"), "{}", r.body);
+    let task = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Buy milk\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    let r = s.dav("PUT", &format!("{CAL}task.ics"), &[], task).await;
+    assert!(r.status == StatusCode::FORBIDDEN && r.body.contains("valid-calendar-object-resource"), "{}", r.body);
+    let r = s.dav("PUT", &format!("{CAL}junk.ics"), &[], "not a calendar").await;
+    assert!(r.status == StatusCode::FORBIDDEN && r.body.contains("valid-calendar-data"), "{}", r.body);
+    let listing = s.dav("PROPFIND", CAL, &[("Depth", "1")], "").await.body;
+    assert!(listing.contains("ev-1.ics") && !listing.contains("copy.ics") && !listing.contains("task.ics") && !listing.contains("junk.ics"));
+
+    // Deleting needs the current version too, and then it is gone.
+    assert_eq!(s.dav("DELETE", &format!("{CAL}ev-1.ics"), &[("If-Match", &etag)], "").await.status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(s.dav("DELETE", &format!("{CAL}ev-1.ics"), &[], "").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(s.dav("GET", &format!("{CAL}ev-1.ics"), &[], "").await.status, StatusCode::NOT_FOUND);
+    // Contacts were not touched by any of this.
+    assert_eq!(s.dav("PROPFIND", BOOK, &[("Depth", "1")], "").await.status.as_u16(), 207);
+}
+
+#[tokio::test]
+async fn calendar_sync_multiget_and_period_queries() {
+    let s = server();
+    let server = &s;
+    let put = |name: &'static str, text: String| async move { server.dav("PUT", &format!("{CAL}{name}"), &[], &text).await.status };
+    assert_eq!(put("march.ics", event("m", "March", "DTSTART:20260314T120000Z\r\nDTEND:20260314T130000Z\r\n")).await, StatusCode::CREATED);
+    assert_eq!(put("june.ics", event("j", "June", "DTSTART:20260614T120000Z\r\nDTEND:20260614T130000Z\r\n")).await, StatusCode::CREATED);
+    assert_eq!(put("weekly.ics", event("w", "Weekly", "DTSTART;TZID=Europe/Berlin:20260105T100000\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY;UNTIL=20260430T000000Z\r\n")).await, StatusCode::CREATED);
+    assert_eq!(put("birthday.ics", event("b", "Birthday", "DTSTART;VALUE=DATE:20200615\r\nRRULE:FREQ=YEARLY\r\n")).await, StatusCode::CREATED);
+
+    // First sync: everything, and a token.
+    let sync = |token: String| format!(r#"<sync-collection xmlns="DAV:"><sync-token>{token}</sync-token><sync-level>1</sync-level><prop><getetag/></prop></sync-collection>"#);
+    let token_in = |body: &str| body.split("<D:sync-token>").nth(1).unwrap().split('<').next().unwrap().to_string();
+    let first = s.dav("REPORT", CAL, &[], &sync(String::new())).await;
+    assert_eq!(first.body.matches("<D:response>").count(), 4, "{}", first.body);
+    let token = token_in(&first.body);
+    // A contacts token is not a calendar token, even with the right numbers.
+    let wrong = token.replace(":c", ":");
+    assert!(s.dav("REPORT", CAL, &[], &sync(wrong)).await.body.contains("valid-sync-token"));
+
+    // One changed, one deleted: the next sync says exactly that.
+    s.dav("PUT", &format!("{CAL}march.ics"), &[], &event("m", "March, moved", "DTSTART:20260315T120000Z\r\nDTEND:20260315T130000Z\r\n")).await;
+    s.dav("DELETE", &format!("{CAL}june.ics"), &[], "").await;
+    let delta = s.dav("REPORT", CAL, &[], &sync(token)).await.body;
+    assert!(delta.contains("march.ics") && delta.contains("june.ics</D:href><D:status>HTTP/1.1 404") && !delta.contains("weekly.ics"), "{delta}");
+
+    // Fetching several at once, with their text; one that is gone says so.
+    let get = format!(
+        r#"<C:calendar-multiget xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><getetag/><C:calendar-data/></prop>
+           <href>{CAL}march.ics</href><href>http://localhost{CAL}weekly.ics</href><href>{CAL}june.ics</href><href>/dav/calendars/bob/calendar/x.ics</href></C:calendar-multiget>"#
+    );
+    let r = s.dav("REPORT", CAL, &[], &get).await.body;
+    assert!(r.contains("SUMMARY:March\\, moved") || r.contains("SUMMARY:March, moved"), "{r}");
+    assert!(r.contains("RRULE:FREQ=WEEKLY") && r.contains("keep me, exactly") && r.matches("404 Not Found").count() == 2, "{r}");
+
+    // "Events of this period", as DAVx5 asks when it limits how far back it syncs.
+    let period = |start: &str, end: &str| {
+        format!(
+            r#"<C:calendar-query xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><getetag/></prop><C:filter><C:comp-filter name="VCALENDAR">
+               <C:comp-filter name="VEVENT"><C:time-range start="{start}" end="{end}"/></C:comp-filter></C:comp-filter></C:filter></C:calendar-query>"#
+        )
+    };
+    let found = |body: &str| ["march", "weekly", "birthday", "june"].iter().filter(|n| body.contains(&format!("{n}.ics"))).copied().collect::<Vec<_>>();
+    let r = s.dav("REPORT", CAL, &[], &period("20260310T000000Z", "20260320T000000Z")).await.body;
+    assert_eq!(found(&r), vec!["march", "weekly"], "{r}");
+    // The weekly series ended in April; the birthday comes round every June.
+    let r = s.dav("REPORT", CAL, &[], &period("20260601T000000Z", "20260701T000000Z")).await.body;
+    assert_eq!(found(&r), vec!["birthday"], "{r}");
+    let r = s.dav("REPORT", CAL, &[], &period("20270610T000000Z", "20270620T000000Z")).await.body;
+    assert_eq!(found(&r), vec!["birthday"], "{r}");
+    // Between two Mondays of the series, nothing.
+    let r = s.dav("REPORT", CAL, &[], &period("20260107T000000Z", "20260110T000000Z")).await.body;
+    assert_eq!(found(&r), Vec::<&str>::new(), "{r}");
+    // Asking for tasks finds none; asking for everything finds all three.
+    let tasks = period("20260101T000000Z", "20270101T000000Z").replace("VEVENT", "VTODO");
+    assert_eq!(s.dav("REPORT", CAL, &[], &tasks).await.body.matches("<D:response>").count(), 0);
+    let all = r#"<C:calendar-query xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><getetag/></prop><C:filter><C:comp-filter name="VCALENDAR"/></C:filter></C:calendar-query>"#;
+    assert_eq!(s.dav("REPORT", CAL, &[], all).await.body.matches("<D:response>").count(), 3);
+}
+
+#[tokio::test]
+async fn calendars_are_created_changed_and_deleted_by_a_client() {
+    let s = server();
+    let make = r#"<C:mkcalendar xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:A="http://apple.com/ns/ical/"><set><prop>
+        <displayname>Work &amp; travel</displayname><A:calendar-color>#0F766EFF</A:calendar-color>
+        <C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set></prop></set></C:mkcalendar>"#;
+    assert_eq!(s.dav("MKCALENDAR", "/dav/calendars/ada/work/", &[], make).await.status, StatusCode::CREATED);
+    assert_eq!(s.dav("MKCALENDAR", "/dav/calendars/ada/work/", &[], make).await.status, StatusCode::METHOD_NOT_ALLOWED);
+    let r = s.dav("PROPFIND", "/dav/calendars/ada/work/", &[("Depth", "0")], "").await.body;
+    assert!(r.contains("Work &amp; travel") && r.contains("#0F766EFF"), "{r}");
+    // A list for tasks only is declined, and so is a calendar outside the account.
+    let tasks = make.replace("VEVENT", "VTODO");
+    assert_eq!(s.dav("MKCALENDAR", "/dav/calendars/ada/todo/", &[], &tasks).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(s.dav("MKCALENDAR", "/dav/calendars/bob/mine/", &[], make).await.status, StatusCode::FORBIDDEN);
+
+    // Rename and recolour; a colour that is not one changes nothing at all.
+    let patch = |color: &str| {
+        format!(r#"<propertyupdate xmlns="DAV:" xmlns:A="http://apple.com/ns/ical/"><set><prop><displayname>Office</displayname><A:calendar-color>{color}</A:calendar-color></prop></set></propertyupdate>"#)
+    };
+    let r = s.dav("PROPPATCH", "/dav/calendars/ada/work/", &[], &patch("purple")).await.body;
+    assert!(r.contains("403 Forbidden") && r.contains("424 Failed Dependency"), "{r}");
+    assert!(s.dav("PROPFIND", "/dav/calendars/ada/work/", &[("Depth", "0")], "").await.body.contains("Work &amp; travel"));
+    let r = s.dav("PROPPATCH", "/dav/calendars/ada/work/", &[], &patch("#AA3355")).await.body;
+    assert!(r.contains("200 OK") && !r.contains("403"), "{r}");
+    let r = s.dav("PROPFIND", "/dav/calendars/ada/work/", &[("Depth", "0")], "").await.body;
+    assert!(r.contains(">Office<") && r.contains("#AA3355"), "{r}");
+
+    // A calendar with an event, or with one in its trash, is not deleted.
+    let ev = event("e", "Trip", "DTSTART:20260314T120000Z\r\n");
+    s.dav("PUT", "/dav/calendars/ada/work/e.ics", &[], &ev).await;
+    assert_eq!(s.dav("DELETE", "/dav/calendars/ada/work/", &[], "").await.status, StatusCode::FORBIDDEN);
+    s.dav("DELETE", "/dav/calendars/ada/work/e.ics", &[], "").await;
+    assert_eq!(s.dav("DELETE", "/dav/calendars/ada/work/", &[], "").await.status, StatusCode::FORBIDDEN, "its trash holds the event");
+    let trashed: i64 = s.state.db.lock().query_row("SELECT COUNT(*) FROM event_trash", [], |r| r.get(0)).unwrap();
+    assert_eq!(trashed, 1, "a deleted event waits in the trash");
 }
 

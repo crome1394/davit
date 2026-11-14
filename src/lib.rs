@@ -4,6 +4,8 @@ pub mod about;
 pub mod api;
 pub mod auth;
 pub mod backup;
+pub mod cal;
+pub mod caldav;
 pub mod config;
 pub mod contact;
 pub mod dav;
@@ -62,6 +64,7 @@ pub fn router(state: State) -> Router {
     let max = state.cfg.max_upload;
     Router::new()
         .route("/.well-known/carddav", any(dav::well_known))
+        .route("/.well-known/caldav", any(dav::well_known))
         .route("/dav", any(dav::handle))
         .route("/dav/", any(dav::handle))
         .route("/dav/{*path}", any(dav::handle))

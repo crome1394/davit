@@ -13,7 +13,10 @@ use quick_xml::events::{BytesStart, Event};
 
 pub const DAV: &str = "DAV:";
 pub const CARD: &str = "urn:ietf:params:xml:ns:carddav";
+pub const CAL: &str = "urn:ietf:params:xml:ns:caldav";
 pub const CS: &str = "http://calendarserver.org/ns/";
+/// Apple's namespace, where clients keep a calendar's colour.
+pub const APPLE: &str = "http://apple.com/ns/ical/";
 
 const MAX_DEPTH: usize = 32;
 

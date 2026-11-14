@@ -41,6 +41,21 @@ books: after an upgrade from a version that also offered 4.0, open the
 account in DAVx5 and choose **Refresh address book list** once. Contacts
 that were saved as 4.0 before can be converted under **Merge and fix**.
 
+## Calendars
+
+The same DAVx5 account syncs calendars: after an upgrade, open the account
+in DAVx5, choose **Refresh calendar list** and tick the calendar under
+**CalDAV**. Events then appear in the phone's calendar app (any app that
+shows the phone's calendars; DAVx5 itself has no calendar view).
+
+- Every account starts with one calendar. More can be created from DAVx5
+  (the **+** on the CalDAV tab), with a name and a colour.
+- Events only. Davit declines task lists, so DAVx5 will not offer to
+  create one.
+- A deleted event waits in a trash on the server and a changed one keeps
+  its earlier versions, as contacts do. Until the web calendar exists they
+  can only be brought back with a backup.
+
 ## Showing an app only some contacts (Android)
 
 Android gives an app either all contacts on the phone or none; it cannot

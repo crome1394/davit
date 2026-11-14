@@ -19,10 +19,10 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::guard::Client;
-use crate::xml::{self, CARD, CS, DAV, Element, esc};
-use crate::{State, auth, db, vcard};
+use crate::xml::{self, CAL, CARD, CS, DAV, Element, esc};
+use crate::{State, auth, caldav, db, vcard};
 
-const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, COPY, MOVE, PROPFIND, PROPPATCH, REPORT, MKCOL";
+const ALLOW: &str = "OPTIONS, GET, HEAD, PUT, DELETE, COPY, MOVE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR";
 const MULTI_STATUS: u16 = 207;
 
 pub async fn well_known() -> Response {
@@ -32,7 +32,7 @@ pub async fn well_known() -> Response {
 // ------------------------------------------------------------- targets
 
 #[derive(Debug, PartialEq, Eq)]
-enum Target {
+pub(crate) enum Target {
     Root,
     /// `/dav/principals/` and `/dav/addressbooks/`: the folders above the
     /// account's own entries.
@@ -42,10 +42,15 @@ enum Target {
     Home(String),
     Book(String, String),
     Card(String, String, String),
+    /// `/dav/calendars/`, the folder above the accounts' calendars.
+    CalHomes,
+    CalHome(String),
+    Calendar(String, String),
+    Event(String, String, String),
     Unknown,
 }
 
-fn target(path: &str) -> Target {
+pub(crate) fn target(path: &str) -> Target {
     let Some(rest) = path.strip_prefix("/dav") else { return Target::Unknown };
     let Some(parts) = rest
         .split('/')
@@ -64,11 +69,15 @@ fn target(path: &str) -> Target {
         ["addressbooks", u] => Target::Home((*u).into()),
         ["addressbooks", u, b] => Target::Book((*u).into(), (*b).into()),
         ["addressbooks", u, b, f] => Target::Card((*u).into(), (*b).into(), (*f).into()),
+        ["calendars"] => Target::CalHomes,
+        ["calendars", u] => Target::CalHome((*u).into()),
+        ["calendars", u, c] => Target::Calendar((*u).into(), (*c).into()),
+        ["calendars", u, c, f] => Target::Event((*u).into(), (*c).into(), (*f).into()),
         _ => Target::Unknown,
     }
 }
 
-fn principal_href(user: &str) -> String {
+pub(crate) fn principal_href(user: &str) -> String {
     format!("/dav/principals/{}/", xml::encode_segment(user))
 }
 fn home_href(user: &str) -> String {
@@ -89,9 +98,26 @@ fn sync_token_at(state: &State, book: &db::Book, rev: i64) -> String {
     format!("urn:x-davit:sync:{}:{}-{rev}", state.sync_epoch, book.id)
 }
 
+/// A sync token for a collection of another kind (`kind` keeps a calendar's
+/// token from ever being read as an address book's).
+pub(crate) fn token_for(state: &State, kind: char, id: i64, rev: i64) -> String {
+    format!("urn:x-davit:sync:{}:{kind}{id}-{rev}", state.sync_epoch)
+}
+
+/// The revision such a token names, if it is one for this collection.
+pub(crate) fn token_rev(state: &State, kind: char, id: i64, current: i64, token: &str) -> Option<i64> {
+    let (epoch, rest) = token.trim().strip_prefix("urn:x-davit:sync:")?.split_once(':')?;
+    if epoch != state.sync_epoch {
+        return None;
+    }
+    let (owner, rev) = rest.strip_prefix(kind)?.split_once('-')?;
+    let rev: i64 = rev.parse().ok()?;
+    (owner.parse::<i64>().ok()? == id && (0..=current).contains(&rev)).then_some(rev)
+}
+
 /// Says that an answer was cut short at the client's own limit and that
 /// there is more to ask for (RFC 6578 §3.6, RFC 6352 §8.6.2).
-fn truncated(href: &str) -> String {
+pub(crate) fn truncated(href: &str) -> String {
     format!(
         "<D:response><D:href>{}</D:href><D:status>HTTP/1.1 507 Insufficient Storage</D:status>\
          <D:error><D:number-of-matches-within-limits/></D:error></D:response>",
@@ -100,7 +126,7 @@ fn truncated(href: &str) -> String {
 }
 
 /// `<limit><nresults>` under `parent`, in namespace `ns`.
-fn nresults(parent: &Element, ns: &str) -> Option<usize> {
+pub(crate) fn nresults(parent: &Element, ns: &str) -> Option<usize> {
     parent.child(ns, "limit")?.child(ns, "nresults")?.text.trim().parse().ok()
 }
 
@@ -125,9 +151,9 @@ enum Res<'a> {
     Card(&'a db::CardMeta, Option<&'a str>),
 }
 
-type QName = (String, String);
+pub(crate) type QName = (String, String);
 
-fn q(ns: &str, name: &str) -> QName {
+pub(crate) fn q(ns: &str, name: &str) -> QName {
     (ns.to_string(), name.to_string())
 }
 
@@ -135,24 +161,25 @@ fn tag(ns: &str, name: &str) -> (String, String) {
     match ns {
         DAV => (format!("D:{name}"), String::new()),
         CARD => (format!("C:{name}"), String::new()),
+        CAL => (format!("CAL:{name}"), String::new()),
         CS => (format!("CS:{name}"), String::new()),
         other => (name.to_string(), format!(" xmlns=\"{}\"", esc(other))),
     }
 }
 
-fn wrap(ns: &str, name: &str, inner: &str) -> String {
+pub(crate) fn wrap(ns: &str, name: &str, inner: &str) -> String {
     let (t, x) = tag(ns, name);
     if inner.is_empty() { format!("<{t}{x}/>") } else { format!("<{t}{x}>{inner}</{t}>") }
 }
 
-fn http_date(ts: i64) -> String {
+pub(crate) fn http_date(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0)
         .unwrap_or_default()
         .format("%a, %d %b %Y %H:%M:%S GMT")
         .to_string()
 }
 
-const PRIVILEGES: &str = "<D:privilege><D:read/></D:privilege><D:privilege><D:write/></D:privilege>\
+pub(crate) const PRIVILEGES: &str = "<D:privilege><D:read/></D:privilege><D:privilege><D:write/></D:privilege>\
 <D:privilege><D:write-properties/></D:privilege><D:privilege><D:write-content/></D:privilege>\
 <D:privilege><D:bind/></D:privilege><D:privilege><D:unbind/></D:privilege>\
 <D:privilege><D:read-current-user-privilege-set/></D:privilege>";
@@ -179,6 +206,7 @@ fn prop(state: &State, user: &db::User, res: &Res, ns: &str, name: &str) -> Opti
         (DAV, "current-user-privilege-set", Res::Home | Res::Book(_) | Res::Card(..)) => PRIVILEGES.into(),
         (DAV, "principal-collection-set", _) => href("/dav/principals/".into()),
         (CARD, "addressbook-home-set", Res::Principal | Res::Root) => href(home_href(&user.username)),
+        (CAL, "calendar-home-set", Res::Principal | Res::Root) => href(caldav::home_href(&user.username)),
         (CARD, "addressbook-description", Res::Book(b)) => esc(&b.description),
         // Only 3.0 is offered, so clients that can write either (DAVx5)
         // write the one every client can read (Apple's read nothing newer).
@@ -210,6 +238,7 @@ fn all_props(res: &Res) -> Vec<QName> {
             (DAV, "current-user-principal"),
             (DAV, "principal-URL"),
             (CARD, "addressbook-home-set"),
+            (CAL, "calendar-home-set"),
         ],
         Res::Home => &[(DAV, "resourcetype"), (DAV, "displayname"), (DAV, "current-user-principal"), (DAV, "owner")],
         Res::Book(_) => &[
@@ -236,7 +265,7 @@ fn all_props(res: &Res) -> Vec<QName> {
     names.iter().map(|(n, m)| q(n, m)).collect()
 }
 
-enum Wanted {
+pub(crate) enum Wanted {
     All,
     Names,
     Props(Vec<QName>),
@@ -244,11 +273,11 @@ enum Wanted {
 
 /// Property names are echoed into the answer, so only ones that are safe to
 /// write back as an element name are accepted.
-fn plain_name(name: &str) -> bool {
+pub(crate) fn plain_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-fn wanted_from(parent: &Element) -> Wanted {
+pub(crate) fn wanted_from(parent: &Element) -> Wanted {
     if parent.child(DAV, "propname").is_some() {
         return Wanted::Names;
     }
@@ -259,22 +288,30 @@ fn wanted_from(parent: &Element) -> Wanted {
 }
 
 fn response(state: &State, user: &db::User, href: &str, res: &Res, wanted: &Wanted) -> String {
+    respond(href, wanted, &all_props(res), |ns, name| prop(state, user, res, ns, name))
+}
+
+/// One `<response>` of a multi-status answer: the wanted properties of the
+/// resource at `href`, found ones under 200 and unknown ones under 404.
+/// `all` names what `allprop` covers; `lookup` gives a property's element,
+/// or `None` if the resource does not have it.
+pub(crate) fn respond(href: &str, wanted: &Wanted, all: &[QName], lookup: impl Fn(&str, &str) -> Option<String>) -> String {
     let mut found = String::new();
     let mut missing = String::new();
     match wanted {
         Wanted::Names => {
-            for (ns, name) in all_props(res) {
-                found.push_str(&wrap(&ns, &name, ""));
+            for (ns, name) in all {
+                found.push_str(&wrap(ns, name, ""));
             }
         }
         Wanted::All => {
-            for (ns, name) in all_props(res) {
-                found.extend(prop(state, user, res, &ns, &name));
+            for (ns, name) in all {
+                found.extend(lookup(ns, name));
             }
         }
         Wanted::Props(list) => {
             for (ns, name) in list {
-                match prop(state, user, res, ns, name) {
+                match lookup(ns, name) {
                     Some(x) => found.push_str(&x),
                     None => missing.push_str(&wrap(ns, name, "")),
                 }
@@ -294,13 +331,13 @@ fn response(state: &State, user: &db::User, href: &str, res: &Res, wanted: &Want
     out
 }
 
-fn gone(href: &str) -> String {
+pub(crate) fn gone(href: &str) -> String {
     format!("<D:response><D:href>{}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>", esc(href))
 }
 
-fn multistatus(body: &str) -> Response {
+pub(crate) fn multistatus(body: &str) -> Response {
     let xml = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"{CARD}\" xmlns:CS=\"{CS}\">{body}</D:multistatus>"
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"{CARD}\" xmlns:CAL=\"{CAL}\" xmlns:CS=\"{CS}\">{body}</D:multistatus>"
     );
     (
         StatusCode::from_u16(MULTI_STATUS).unwrap(),
@@ -311,12 +348,14 @@ fn multistatus(body: &str) -> Response {
 }
 
 /// An error with the precondition element clients look for.
-fn precondition(status: StatusCode, element: &str) -> Response {
-    let xml = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:error xmlns:D=\"DAV:\" xmlns:C=\"{CARD}\">{element}</D:error>");
+pub(crate) fn precondition(status: StatusCode, element: &str) -> Response {
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:error xmlns:D=\"DAV:\" xmlns:C=\"{CARD}\" xmlns:CAL=\"{CAL}\">{element}</D:error>"
+    );
     (status, [(header::CONTENT_TYPE, "application/xml; charset=utf-8")], xml).into_response()
 }
 
-fn plain(status: StatusCode, text: &str) -> Response {
+pub(crate) fn plain(status: StatusCode, text: &str) -> Response {
     (status, text.to_string()).into_response()
 }
 
@@ -395,9 +434,10 @@ pub async fn handle(AxState(state): AxState<State>, Extension(client): Extension
                 let limit = if parts.method == Method::PUT { state.cfg.max_card } else { MAX_XML };
                 match axum::body::to_bytes(body, limit).await {
                     Ok(body) => dispatch(&state, &user, &client, &parts.method, parts.uri.path(), &parts.headers, &body),
-                    Err(_) if parts.method == Method::PUT => {
-                        precondition(StatusCode::PAYLOAD_TOO_LARGE, "<C:max-resource-size/>")
-                    }
+                    Err(_) if parts.method == Method::PUT => precondition(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        if parts.uri.path().starts_with("/dav/calendars/") { "<CAL:max-resource-size/>" } else { "<C:max-resource-size/>" },
+                    ),
                     Err(_) => plain(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large"),
                 }
             }
@@ -405,7 +445,7 @@ pub async fn handle(AxState(state): AxState<State>, Extension(client): Extension
         }
     };
     let h = res.headers_mut();
-    h.insert("DAV", HeaderValue::from_static("1, 3, addressbook, extended-mkcol"));
+    h.insert("DAV", HeaderValue::from_static("1, 3, addressbook, calendar-access, extended-mkcol"));
     h.insert(header::ALLOW, HeaderValue::from_static(ALLOW));
     res
 }
@@ -422,8 +462,14 @@ fn dispatch(
     let target = target(path);
     // Each account sees only its own part of the tree.
     let owner = match &target {
-        Target::Principal(u) | Target::Home(u) | Target::Book(u, _) | Target::Card(u, _, _) => Some(u.as_str()),
-        Target::Root | Target::Principals | Target::Homes | Target::Unknown => None,
+        Target::Principal(u)
+        | Target::Home(u)
+        | Target::Book(u, _)
+        | Target::Card(u, _, _)
+        | Target::CalHome(u)
+        | Target::Calendar(u, _)
+        | Target::Event(u, _, _) => Some(u.as_str()),
+        Target::Root | Target::Principals | Target::Homes | Target::CalHomes | Target::Unknown => None,
     };
     if owner.is_some_and(|u| u != user.username) {
         return plain(StatusCode::FORBIDDEN, "That belongs to another account");
@@ -435,6 +481,11 @@ fn dispatch(
         return plain(StatusCode::BAD_REQUEST, "The request body is not UTF-8");
     };
     let conn = state.db.lock();
+    // Calendars have their own handlers; everything above (sign-in, the
+    // account's own tree, body limits) is shared.
+    if matches!(target, Target::CalHomes | Target::CalHome(_) | Target::Calendar(..) | Target::Event(..)) {
+        return caldav::dispatch(state, &conn, user, client, method.as_str(), &target, headers, text).unwrap_or_else(|e| server_error(&e));
+    }
     let result = match method.as_str() {
         "PROPFIND" => propfind(state, &conn, user, &target, headers, text),
         "REPORT" => report(state, &conn, user, &target, text),
@@ -449,14 +500,14 @@ fn dispatch(
     result.unwrap_or_else(|e| server_error(&e))
 }
 
-type Conn = rusqlite::Connection;
-type Outcome = anyhow::Result<Response>;
+pub(crate) type Conn = rusqlite::Connection;
+pub(crate) type Outcome = anyhow::Result<Response>;
 
-fn not_found() -> Outcome {
+pub(crate) fn not_found() -> Outcome {
     Ok(plain(StatusCode::NOT_FOUND, "Not found"))
 }
 
-fn bad_xml(e: &str) -> Outcome {
+pub(crate) fn bad_xml(e: &str) -> Outcome {
     Ok(plain(StatusCode::BAD_REQUEST, e))
 }
 
@@ -482,6 +533,7 @@ fn propfind(state: &State, conn: &Conn, user: &db::User, target: &Target, header
             if deep {
                 out.push_str(&response(state, user, "/dav/principals/", &Res::Root, &wanted));
                 out.push_str(&response(state, user, "/dav/addressbooks/", &Res::Root, &wanted));
+                out.push_str(&response(state, user, "/dav/calendars/", &Res::Root, &wanted));
             }
         }
         // Each answers under its own address and lists only this account.
@@ -521,7 +573,7 @@ fn propfind(state: &State, conn: &Conn, user: &db::User, target: &Target, header
             let meta = meta_of(&card);
             out.push_str(&response(state, user, &card_href(name, slug, file), &Res::Card(&meta, Some(&card.vcard)), &wanted));
         }
-        Target::Unknown => return not_found(),
+        Target::CalHomes | Target::CalHome(_) | Target::Calendar(..) | Target::Event(..) | Target::Unknown => return not_found(),
     }
     Ok(multistatus(&out))
 }
@@ -697,13 +749,13 @@ fn filter_matches(filter: &Element, card: &vcard::VCard) -> bool {
 
 // ------------------------------------------------------ cards and books
 
-fn etag_header(etag: &str) -> HeaderValue {
+pub(crate) fn etag_header(etag: &str) -> HeaderValue {
     HeaderValue::from_str(&format!("\"{etag}\"")).expect("etags are hex")
 }
 
 /// Does an `If-Match` / `If-None-Match` value name this `ETag`? `If-Match`
 /// compares strongly: a weak tag (`W/"…"`) never matches (RFC 9110 §13.1.1).
-fn names_etag(header: &str, etag: &str, strong: bool) -> bool {
+pub(crate) fn names_etag(header: &str, etag: &str, strong: bool) -> bool {
     header.split(',').map(str::trim).any(|t| {
         if t == "*" {
             return true;
@@ -738,7 +790,7 @@ fn get(conn: &Conn, user: &db::User, target: &Target, headers: &HeaderMap) -> Ou
 }
 
 /// A short name for the client, for history and trash ("sync: `DAVx5`").
-fn source(client: &Client) -> String {
+pub(crate) fn source(client: &Client) -> String {
     let app: String = client.agent.split(['/', ' ', '(']).next().unwrap_or("").chars().take(40).collect();
     if app.is_empty() { "sync".into() } else { format!("sync: {app}") }
 }
@@ -972,6 +1024,11 @@ mod tests {
         );
         assert_eq!(target("/dav/addressbooks/ada/contacts/x/y"), Target::Unknown);
         assert_eq!(target("/dav/other"), Target::Unknown);
+        assert_eq!(target("/dav/calendars/"), Target::CalHomes);
+        assert_eq!(target("/dav/calendars/ada/"), Target::CalHome("ada".into()));
+        assert_eq!(target("/dav/calendars/ada/work/"), Target::Calendar("ada".into(), "work".into()));
+        assert_eq!(target("/dav/calendars/ada/work/a%20b.ics"), Target::Event("ada".into(), "work".into(), "a b.ics".into()));
+        assert_eq!(target("/dav/calendars/ada/work/x/y"), Target::Unknown);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //!   history, trash, everything), for a full restore with `davit restore`.
 //! * `contacts/<user>/<book>/<file>.vcf`: every card as a plain vCard, so a
 //!   backup stays useful without Davit.
+//! * `calendars/<user>/<calendar>/<file>.ics`: every event the same way.
 //!
 //! With `DAVIT_BACKUP_PASSPHRASE` set the zip is encrypted in the standard
 //! `age` format (`.zip.age`); the `age` command-line tool can open it too.
@@ -121,6 +122,16 @@ impl Run {
                 // The book's display name, so a restore can recreate it.
                 zip.start_file(format!("contacts/{}/{}/.name", user.username, book.slug), opts)?;
                 zip.write_all(book.name.as_bytes())?;
+            }
+        }
+        for user in db::users(&conn)? {
+            for calendar in crate::cal::calendars(&conn, user.id)? {
+                for event in crate::cal::events_between(&conn, calendar.id, None)? {
+                    zip.start_file(format!("calendars/{}/{}/{}", user.username, calendar.slug, entry_name(&event.href)), opts)?;
+                    zip.write_all(event.ical.as_bytes())?;
+                }
+                zip.start_file(format!("calendars/{}/{}/.name", user.username, calendar.slug), opts)?;
+                zip.write_all(calendar.name.as_bytes())?;
             }
         }
         drop(conn);
@@ -428,6 +439,9 @@ mod tests {
         let book = db::books(&conn, uid).unwrap()[0].id;
         db::put_card(&conn, book, "a.vcf", &card("a", "Ada"), "t").unwrap();
         db::put_card(&conn, book, "b.vcf", &card("b", "Bob"), "t").unwrap();
+        let calendar = crate::cal::calendars(&conn, uid).unwrap()[0].id;
+        let lunch = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1\r\nDTSTART:20260314T120000Z\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        crate::cal::put_event(&conn, calendar, "e1.ics", lunch, "t").unwrap();
         let backups = dir.join("backups");
         let name = create(&conn, &backups, passphrase, "manual").unwrap();
         assert!(valid_name(&name), "{name}");
@@ -445,6 +459,10 @@ mod tests {
             assert!(open(File::open(backups.join(&name)).unwrap(), true, Some("wrong"), &dir).is_err());
         }
         let mut opened = open(f, enc, passphrase, &dir).unwrap();
+        // Events are in the backup as plain files, exactly as stored.
+        let mut kept = String::new();
+        opened.zip.by_name("calendars/ada/calendar/e1.ics").unwrap().read_to_string(&mut kept).unwrap();
+        assert_eq!(kept, lunch);
         let r = opened.restore_contacts(&conn, &user).unwrap();
         assert_eq!((r.restored, r.removed, r.failed.len()), (2, 1, 0));
         let names: Vec<String> = db::cards(&conn, book).unwrap().into_iter().map(|c| c.name).collect();
@@ -463,6 +481,7 @@ mod tests {
         assert!(kept.exists());
         let conn = db::open(&dir.join("davit.db")).unwrap();
         assert_eq!(db::cards(&conn, book).unwrap().len(), 2);
+        assert_eq!(crate::cal::event_by_href(&conn, calendar, "e1.ics").unwrap().unwrap().ical, lunch);
         assert!(db::trash(&conn, book).unwrap().is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }

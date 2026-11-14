@@ -26,6 +26,16 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Calendars over CalDAV** (RFC 4791): every account has a calendar that
+  phones can sync events with, the same way as contacts: discovery through
+  `/.well-known/caldav`, `calendar-multiget`, `calendar-query` with a
+  period (repeating events included), `sync-collection`, and creating,
+  renaming, colouring and deleting calendars from a client. Events are
+  stored exactly as sent; deleted ones go to a trash and changed ones keep
+  their earlier versions. Events only: tasks are declined. There is no
+  calendar in the web interface yet.
+- Backups hold every event as a plain `.ics` file beside the contacts.
+
 - **Merge and fix** finds contacts with invisible junk characters (control
   codes, stray zero-width spaces) and cleans them on request.
 

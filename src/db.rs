@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::contact;
 use crate::vcard;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 /// Earlier versions of one card kept for the "History" list.
 const HISTORY_PER_CARD: i64 = 25;
@@ -224,6 +224,10 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             COMMIT;",
         )?;
     }
+    if version < 3 {
+        // Calendars and events, and a first calendar for every account.
+        conn.execute_batch(&format!("BEGIN;{}PRAGMA user_version = 3;COMMIT;", crate::cal::SCHEMA))?;
+    }
     Ok(())
 }
 
@@ -305,6 +309,7 @@ pub fn create_user(conn: &Connection, username: &str, password_hash: &str, admin
         "INSERT INTO addressbooks(user_id, slug, name, created) VALUES (?1, 'contacts', 'Contacts', ?2)",
         params![id, now()],
     )?;
+    tx.execute("INSERT INTO calendars(user_id, slug, name, created) VALUES (?1, 'calendar', 'Calendar', ?2)", params![id, now()])?;
     tx.commit()?;
     Ok(id)
 }
@@ -1197,6 +1202,7 @@ pub fn tidy(conn: &Connection, trash_days: i64) -> Result<()> {
         conn.execute("DELETE FROM trash WHERE deleted < ?1", [t - trash_days * 86400])?;
     }
     forget_history(conn)?;
+    crate::cal::tidy(conn, trash_days)?;
     conn.execute("DELETE FROM sessions WHERE expires < ?1", [t])?;
     conn.execute("DELETE FROM audit WHERE ts < ?1", [t - 365 * 86400])?;
     Ok(())
@@ -1404,11 +1410,17 @@ mod tests {
         let (conn, book) = setup();
         put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
         // Put it back the way version 1 left it.
-        conn.execute_batch("ALTER TABLE users DROP COLUMN me_uid; PRAGMA user_version = 1;").unwrap();
+        conn.execute_batch(
+            "DROP TABLE event_history; DROP TABLE event_trash; DROP TABLE event_tombstones; DROP TABLE events; DROP TABLE calendars;
+             ALTER TABLE users DROP COLUMN me_uid; PRAGMA user_version = 1;",
+        )
+        .unwrap();
         migrate(&conn).unwrap();
         let user = user_by_name(&conn, "ada").unwrap().unwrap();
         assert_eq!(user.me_uid, None);
         assert_eq!(card_count(&conn, book).unwrap(), 1, "contacts are untouched");
+        // The account that existed before calendars did has one now.
+        assert_eq!(crate::cal::calendars(&conn, user.id).unwrap().len(), 1);
         migrate(&conn).unwrap();
     }
 
