@@ -49,6 +49,11 @@ All notable changes to Davit. The format follows
 
 ### Fixed
 
+- Sync protocol details: a `PROPFIND` without a `Depth` header covers the
+  collection's members (RFC 4918), `/dav/principals/` and
+  `/dav/addressbooks/` answer under their own addresses, `If-Match`
+  compares strongly, and odd property names are no longer echoed back.
+
 - Deleting a contact for good (emptying the trash, or its age limit) now
   also removes that contact's saved earlier versions.
 

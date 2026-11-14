@@ -34,6 +34,10 @@ pub async fn well_known() -> Response {
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
     Root,
+    /// `/dav/principals/` and `/dav/addressbooks/`: the folders above the
+    /// account's own entries.
+    Principals,
+    Homes,
     Principal(String),
     Home(String),
     Book(String, String),
@@ -53,7 +57,9 @@ fn target(path: &str) -> Target {
     };
     let p: Vec<&str> = parts.iter().map(String::as_str).collect();
     match p.as_slice() {
-        [] | ["principals" | "addressbooks"] => Target::Root,
+        [] => Target::Root,
+        ["principals"] => Target::Principals,
+        ["addressbooks"] => Target::Homes,
         ["principals", u] => Target::Principal((*u).into()),
         ["addressbooks", u] => Target::Home((*u).into()),
         ["addressbooks", u, b] => Target::Book((*u).into(), (*b).into()),
@@ -216,12 +222,18 @@ enum Wanted {
     Props(Vec<QName>),
 }
 
+/// Property names are echoed into the answer, so only ones that are safe to
+/// write back as an element name are accepted.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 fn wanted_from(parent: &Element) -> Wanted {
     if parent.child(DAV, "propname").is_some() {
         return Wanted::Names;
     }
     match parent.child(DAV, "prop") {
-        Some(p) => Wanted::Props(p.children.iter().map(|c| q(&c.ns, &c.name)).collect()),
+        Some(p) => Wanted::Props(p.children.iter().filter(|c| plain_name(&c.name)).map(|c| q(&c.ns, &c.name)).collect()),
         None => Wanted::All,
     }
 }
@@ -391,7 +403,7 @@ fn dispatch(
     // Each account sees only its own part of the tree.
     let owner = match &target {
         Target::Principal(u) | Target::Home(u) | Target::Book(u, _) | Target::Card(u, _, _) => Some(u.as_str()),
-        Target::Root | Target::Unknown => None,
+        Target::Root | Target::Principals | Target::Homes | Target::Unknown => None,
     };
     if owner.is_some_and(|u| u != user.username) {
         return plain(StatusCode::FORBIDDEN, "That belongs to another account");
@@ -437,16 +449,30 @@ fn propfind(state: &State, conn: &Conn, user: &db::User, target: &Target, header
             Err(e) => return bad_xml(&e),
         }
     };
-    // "infinity" is answered as depth 1: nothing here nests deeper than
-    // book → cards, and clients ask per collection.
-    let deep = headers.get("depth").and_then(|v| v.to_str().ok()).is_some_and(|d| d.trim() != "0");
+    // A missing Depth means "infinity" (RFC 4918 §9.1). Infinity is answered
+    // as depth 1: clients ask per collection, and walking the whole tree in
+    // one answer is what the RFC lets a server decline.
+    let deep = headers.get("depth").and_then(|v| v.to_str().ok()).is_none_or(|d| d.trim() != "0");
     let name = &user.username;
     let mut out = String::new();
     match target {
         Target::Root => {
             out.push_str(&response(state, user, "/dav/", &Res::Root, &wanted));
             if deep {
+                out.push_str(&response(state, user, "/dav/principals/", &Res::Root, &wanted));
+                out.push_str(&response(state, user, "/dav/addressbooks/", &Res::Root, &wanted));
+            }
+        }
+        // Each answers under its own address and lists only this account.
+        Target::Principals => {
+            out.push_str(&response(state, user, "/dav/principals/", &Res::Root, &wanted));
+            if deep {
                 out.push_str(&response(state, user, &principal_href(name), &Res::Principal, &wanted));
+            }
+        }
+        Target::Homes => {
+            out.push_str(&response(state, user, "/dav/addressbooks/", &Res::Root, &wanted));
+            if deep {
                 out.push_str(&response(state, user, &home_href(name), &Res::Home, &wanted));
             }
         }
@@ -650,9 +676,18 @@ fn etag_header(etag: &str) -> HeaderValue {
     HeaderValue::from_str(&format!("\"{etag}\"")).expect("etags are hex")
 }
 
-/// Does an `If-Match` / `If-None-Match` value name this `ETag`?
-fn names_etag(header: &str, etag: &str) -> bool {
-    header.split(',').map(|t| t.trim().trim_start_matches("W/").trim_matches('"')).any(|t| t == "*" || t == etag)
+/// Does an `If-Match` / `If-None-Match` value name this `ETag`? `If-Match`
+/// compares strongly: a weak tag (`W/"…"`) never matches (RFC 9110 §13.1.1).
+fn names_etag(header: &str, etag: &str, strong: bool) -> bool {
+    header.split(',').map(str::trim).any(|t| {
+        if t == "*" {
+            return true;
+        }
+        match t.strip_prefix("W/") {
+            Some(weak) => !strong && weak.trim_matches('"') == etag,
+            None => t.trim_matches('"') == etag,
+        }
+    })
 }
 
 fn get(conn: &Conn, user: &db::User, target: &Target) -> Outcome {
@@ -688,12 +723,12 @@ fn put(conn: &Conn, user: &db::User, client: &Client, target: &Target, headers: 
     let header_of = |n: header::HeaderName| headers.get(n).and_then(|v| v.to_str().ok());
     // These checks are what stop two devices overwriting each other.
     if let Some(cond) = header_of(header::IF_MATCH)
-        && !existing.as_ref().is_some_and(|c| names_etag(cond, &c.etag))
+        && !existing.as_ref().is_some_and(|c| names_etag(cond, &c.etag, true))
     {
         return Ok(plain(StatusCode::PRECONDITION_FAILED, "The contact changed on the server"));
     }
     if let Some(cond) = header_of(header::IF_NONE_MATCH)
-        && existing.as_ref().is_some_and(|c| names_etag(cond, &c.etag))
+        && existing.as_ref().is_some_and(|c| names_etag(cond, &c.etag, false))
     {
         return Ok(plain(StatusCode::PRECONDITION_FAILED, "A contact with this name exists"));
     }
@@ -726,7 +761,7 @@ fn delete(conn: &Conn, user: &db::User, client: &Client, target: &Target, header
             let Some(book) = db::book_by_slug(conn, user.id, slug)? else { return not_found() };
             let Some(card) = db::card_by_href(conn, book.id, file)? else { return not_found() };
             if let Some(cond) = headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok())
-                && !names_etag(cond, &card.etag)
+                && !names_etag(cond, &card.etag, true)
             {
                 return Ok(plain(StatusCode::PRECONDITION_FAILED, "The contact changed on the server"));
             }
@@ -804,6 +839,9 @@ fn proppatch(conn: &Conn, user: &db::User, target: &Target, body: &str) -> Outco
             continue;
         }
         for p in action.child(DAV, "prop").map_or(&[][..], |p| &p.children[..]) {
+            if !plain_name(&p.name) {
+                continue;
+            }
             let value = if removing { String::new() } else { p.text.trim().to_string() };
             if p.is(DAV, "displayname") && !value.is_empty() {
                 name = Some(value);
@@ -845,6 +883,8 @@ mod tests {
     fn paths() {
         assert_eq!(target("/dav/"), Target::Root);
         assert_eq!(target("/dav"), Target::Root);
+        assert_eq!(target("/dav/principals/"), Target::Principals);
+        assert_eq!(target("/dav/addressbooks"), Target::Homes);
         assert_eq!(target("/dav/principals/ada/"), Target::Principal("ada".into()));
         assert_eq!(target("/dav/addressbooks/ada/contacts/"), Target::Book("ada".into(), "contacts".into()));
         assert_eq!(
@@ -857,10 +897,12 @@ mod tests {
 
     #[test]
     fn etag_conditions() {
-        assert!(names_etag("\"abc\"", "abc"));
-        assert!(names_etag("W/\"x\", \"abc\"", "abc"));
-        assert!(names_etag("*", "abc"));
-        assert!(!names_etag("\"abd\"", "abc"));
+        assert!(names_etag("\"abc\"", "abc", true));
+        assert!(names_etag("W/\"x\", \"abc\"", "abc", true));
+        assert!(names_etag("*", "abc", true));
+        assert!(!names_etag("\"abd\"", "abc", true));
+        assert!(!names_etag("W/\"abc\"", "abc", true), "If-Match is a strong comparison");
+        assert!(names_etag("W/\"abc\"", "abc", false), "If-None-Match is a weak one");
     }
 
     #[test]

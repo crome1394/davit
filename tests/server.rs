@@ -418,3 +418,21 @@ async fn a_lockout_follows_the_guesser_not_the_account() {
     assert_eq!(login("192.0.2.7", PASSWORD).await.status, StatusCode::OK, "the owner, elsewhere, is not locked out");
 }
 
+#[tokio::test]
+async fn propfind_details_follow_the_rfc() {
+    let s = server();
+    s.dav("PUT", &format!("{BOOK}a.vcf"), &[], CARD).await;
+    // No Depth header means the collection and what is in it.
+    let r = s.dav("PROPFIND", BOOK, &[], "").await;
+    assert!(r.body.contains("a.vcf"), "{}", r.body);
+    assert!(!s.dav("PROPFIND", BOOK, &[("Depth", "0")], "").await.body.contains("a.vcf"));
+    // The folders above the account answer under their own address.
+    let r = s.dav("PROPFIND", "/dav/principals/", &[("Depth", "1")], "").await;
+    assert!(r.body.contains("<D:href>/dav/principals/</D:href>") && r.body.contains("/dav/principals/ada/"), "{}", r.body);
+    assert!(!r.body.contains("bob"), "other accounts are not listed");
+    // A property name that could not be written back is ignored, and the answer stays well-formed.
+    let ask = r#"<propfind xmlns="DAV:"><prop><getetag/><a"b/></prop></propfind>"#;
+    let r = s.dav("PROPFIND", &format!("{BOOK}a.vcf"), &[("Depth", "0")], ask).await;
+    assert!(r.status.as_u16() == 400 || (r.body.contains("getetag") && !r.body.contains("a\"b")), "{}", r.body);
+}
+
