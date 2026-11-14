@@ -26,6 +26,10 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Settings → Backups** explains the encryption passphrase: where it is
+  set, how to change it, and what happens to older backups. Restoring a
+  backup made under an earlier passphrase now asks for that passphrase.
+
 - **Download linked photos** (Merge and fix): photos that an import left as
   web links, as a Google export does, are downloaded and stored inside
   their contacts. Only on request, `https` only, public addresses only.

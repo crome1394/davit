@@ -501,6 +501,9 @@ td .chip, .table .chip { margin-left: 8px; }
 
 /* ---- narrower screens */
 
+.notes { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 8px; color: var(--muted); font-size: .92rem; }
+.notes strong { color: var(--text); font-weight: 600; }
+.notes code, .advice code { font-size: .88em; }
 .advice { margin-top: 12px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 8px 8px 0; }
 .advice p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
 

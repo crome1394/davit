@@ -230,7 +230,7 @@ async function books(redraw) {
           try { await put(`/books/${b.id}`, { name }); refresh(); } catch (e) { showError(e); }
         }, { kind: 'text' }),
         state.session.books.length > 1 ? button('Delete', async () => {
-          if (!await confirmDialog('Delete address book', `Delete "${b.name}"? It must be empty. Its trash and history are removed with it.`, 'Delete', { danger: true })) return;
+          if (!await confirmDialog('Delete address book', `Delete "${b.name}"? It must hold no contacts, and its trash must be empty too.`, 'Delete', { danger: true })) return;
           try {
             await del(`/books/${b.id}`);
             if (b.id === state.bookId) localStorage.removeItem('davit.book');
@@ -253,11 +253,11 @@ function size(bytes) {
 
 async function backups(redraw) {
   const data = await get('/backups');
-  const restore = async (b) => {
-    let passphrase = '';
-    if (b.encrypted && !data.encrypted) {
-      passphrase = await promptDialog('Encrypted backup', 'Passphrase', '', 'Continue', { type: 'password' });
-      if (passphrase === null) return;
+  const askPassphrase = (why) => promptDialog('Encrypted backup', 'Passphrase', '', 'Continue', { type: 'password', hint: why });
+  const restore = async (b, passphrase = '') => {
+    if (b.encrypted && !data.encrypted && !passphrase) {
+      passphrase = await askPassphrase('The server has no passphrase set, so enter the one this backup was made with.');
+      if (!passphrase) return;
     }
     if (!await confirmDialog('Restore contacts', `Make your address books match ${b.name}? Contacts that are not in the backup move to the trash, so this can be undone. Your phone picks the result up on its next sync.`, 'Restore')) return;
     try {
@@ -269,7 +269,15 @@ async function backups(redraw) {
           r.failed.length ? h('div', { class: 'form-error' }, h('ul', {}, r.failed.map((f) => h('li', {}, f)))) : null],
         actions: [{ label: 'Show contacts', kind: 'primary', run: () => go('#/') }],
       });
-    } catch (e) { showError(e); }
+    } catch (e) {
+      // A backup made under an earlier passphrase: ask for that one.
+      if (b.encrypted && !passphrase && /passphrase/i.test(e.message)) {
+        const old = await askPassphrase('This backup does not open with the server\'s current passphrase. Enter the one it was made with.');
+        if (old) return restore(b, old);
+        return;
+      }
+      showError(e);
+    }
   };
   const upload = h('input', {
     type: 'file', hidden: true, accept: '.zip,.age',
@@ -301,5 +309,15 @@ async function backups(redraw) {
         try { await post('/backups'); toast('Backup made.'); } catch (e) { showError(e); }
         redraw();
       }, { kind: 'primary', icon: 'archive' }),
-      button('Upload a backup', () => upload.click(), { icon: 'upload' }), upload))];
+      button('Upload a backup', () => upload.click(), { icon: 'upload' }), upload)),
+  card('Encryption passphrase',
+    h('p', {}, data.encrypted
+      ? 'Backups are encrypted. The passphrase is kept in the server\'s settings file and is deliberately not shown here.'
+      : 'No passphrase is set, so backups are plain zip files that anyone who gets one can read.'),
+    h('ul', { class: 'notes' },
+      h('li', {}, h('strong', {}, 'Where it lives: '), 'the line ', h('code', {}, 'DAVIT_BACKUP_PASSPHRASE=…'), ' in ', h('code', {}, '/etc/davit.env'), ' on the server (the settings file of a standard install). Only root and the Davit service can read that file.'),
+      h('li', {}, h('strong', {}, 'To set or change it: '), 'edit that line, then run ', h('code', {}, 'systemctl restart davit'), '. The file is read only when the service starts.'),
+      h('li', {}, h('strong', {}, 'Keep your own copy'), ', in a password manager or on paper. An encrypted backup cannot be opened without it, by anyone. If the server is lost, the settings file is lost with it.'),
+      h('li', {}, h('strong', {}, 'Changing it affects new backups only. '), 'Older ones still need the passphrase they were made with (Restore asks for it), and backups made before any passphrase was set stay unencrypted until you delete them.'),
+      h('li', {}, h('strong', {}, 'Outside Davit: '), 'an encrypted backup is a standard age file. ', h('code', {}, 'age -d -o backup.zip davit-….zip.age'), ' opens it on any computer with the age tool.')))];
 }
