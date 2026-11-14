@@ -96,7 +96,7 @@ function formatCard(count, again) {
   const start = button('Convert', async () => {
     start.disabled = true;
     try {
-      const r = await post(`${bookPath()}/vcard4/convert`, {});
+      const r = await post(`${bookPath()}/vcard4`, {});
       toast(`${r.converted} contact${r.converted === 1 ? '' : 's'} converted.`);
     } catch (e) { showError(e); }
     again();

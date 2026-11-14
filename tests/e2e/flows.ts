@@ -209,10 +209,11 @@ const linked = await p.evaluate(async () => {
   const get = async (path: string, init: RequestInit = {}) =>
     (await fetch(`/api${path}`, { ...init, headers: { "X-Davit": "1" } })).json();
   const book = (await get("/session")).books[0].id;
-  const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Yan Linked\r\nPHOTO:https://192.0.2.1/p.jpg\r\nEND:VCARD\r\n";
+  const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Yan Linked\r\nPHOTO:https://192.0.2.1/p.jpg\r\nEND:VCARD\r\n" +
+    "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Xia Newformat\r\nBDAY:--0102\r\nEND:VCARD\r\n";
   return (await get(`/books/${book}/import`, { method: "POST", body: card })).created;
 });
-check("card with a linked photo imported", linked === 1, String(linked));
+check("cards with a linked photo and in the newer format imported", linked === 2, String(linked));
 await p.goto(`${BASE}/#/merge`);
 await p.waitForSelector(".fix-photos");
 check("linked photos are offered for download", (await text(".fix-photos")).includes("1 contact has a photo that is only a web link"));
@@ -220,6 +221,14 @@ await clickText(".fix-photos .btn", "Download photos");
 await p.waitForSelector(".fix-photos li", { timeout: 30000 });
 check("a link that cannot be fetched is reported", (await text(".fix-photos li")).includes("Yan Linked"));
 await shot("photo-links");
+
+// ---- a contact stored as vCard 4.0 is converted with the button
+const convert = await p.evaluateHandle(() =>
+  [...document.querySelectorAll(".fix-photos")].find((x) => x.textContent!.includes("vCard 4.0"))?.querySelector(".btn"));
+check("the newer format is offered for conversion", !!convert.asElement());
+await convert.asElement()!.click();
+await sleep(1200);
+check("converted, and no longer offered", (await text("#toasts")).includes("1 contact converted") && !(await text(".main")).includes("vCard 4.0"), await text("#toasts"));
 
 // ---- "this is me": the account's picture comes from a contact
 await p.goto(`${BASE}/#/settings/account`);

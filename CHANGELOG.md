@@ -75,6 +75,9 @@ All notable changes to Davit. The format follows
 
 ### Fixed
 
+- The **Convert** button under Merge and fix called an address the server
+  does not have and failed with "405".
+
 - Sync protocol details: a `PROPFIND` without a `Depth` header covers the
   collection's members (RFC 4918), `/dav/principals/` and
   `/dav/addressbooks/` answer under their own addresses, `If-Match`
