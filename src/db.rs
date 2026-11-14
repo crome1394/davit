@@ -1034,11 +1034,27 @@ pub fn restore_trash(conn: &Connection, book_id: i64, trash_id: i64) -> Result<O
 }
 
 pub fn purge_trash(conn: &Connection, book_id: i64, ids: &[i64]) -> Result<usize> {
-    let mut n = 0;
-    for id in ids {
-        n += conn.execute("DELETE FROM trash WHERE id = ?1 AND book_id = ?2", params![id, book_id])?;
-    }
-    Ok(n)
+    atomic(conn, || {
+        let mut n = 0;
+        for id in ids {
+            n += conn.execute("DELETE FROM trash WHERE id = ?1 AND book_id = ?2", params![id, book_id])?;
+        }
+        forget_history(conn)?;
+        Ok(n)
+    })
+}
+
+/// Earlier versions are kept for contacts that still exist or wait in the
+/// trash. Once a contact is deleted for good, its history goes too:
+/// "delete forever" must not leave copies behind.
+fn forget_history(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "DELETE FROM history WHERE
+         NOT EXISTS (SELECT 1 FROM cards c WHERE c.book_id = history.book_id AND c.uid = history.uid)
+         AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.book_id = history.book_id AND t.uid = history.uid)",
+        [],
+    )?;
+    Ok(())
 }
 
 /// Housekeeping: empties trash older than `trash_days`, expired sessions and
@@ -1048,6 +1064,7 @@ pub fn tidy(conn: &Connection, trash_days: i64) -> Result<()> {
     if trash_days > 0 {
         conn.execute("DELETE FROM trash WHERE deleted < ?1", [t - trash_days * 86400])?;
     }
+    forget_history(conn)?;
     conn.execute("DELETE FROM sessions WHERE expires < ?1", [t])?;
     conn.execute("DELETE FROM audit WHERE ts < ?1", [t - 365 * 86400])?;
     Ok(())
@@ -1232,6 +1249,22 @@ mod tests {
         }));
         assert!(caught.is_err() && conn.is_autocommit());
         assert_eq!(card_count(&conn, book).unwrap(), 0);
+    }
+
+    #[test]
+    fn history_lasts_as_long_as_the_contact_or_its_trash_entry() {
+        let (conn, book) = setup();
+        put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        put_card(&conn, book, "a.vcf", &card("u1", "Ada K"), "test").unwrap();
+        put_card(&conn, book, "b.vcf", &card("u2", "Bob"), "test").unwrap();
+        put_card(&conn, book, "b.vcf", &card("u2", "Bob B"), "test").unwrap();
+        delete_card(&conn, book, "a.vcf", "test").unwrap();
+        tidy(&conn, 30).unwrap();
+        assert_eq!(history(&conn, book, "u1").unwrap().len(), 1, "kept while in the trash");
+        let id = trash(&conn, book).unwrap()[0].id;
+        purge_trash(&conn, book, &[id]).unwrap();
+        assert!(history(&conn, book, "u1").unwrap().is_empty(), "gone with the contact");
+        assert_eq!(history(&conn, book, "u2").unwrap().len(), 1, "others untouched");
     }
 
     #[test]

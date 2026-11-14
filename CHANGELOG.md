@@ -33,6 +33,9 @@ All notable changes to Davit. The format follows
 
 ### Fixed
 
+- Deleting a contact for good (emptying the trash, or its age limit) now
+  also removes that contact's saved earlier versions.
+
 - `davit restore` refuses to run while the server is running on the same
   data folder (it used to replace the database underneath it), and a
   second server on the same folder refuses to start.
