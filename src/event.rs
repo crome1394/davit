@@ -210,7 +210,7 @@ fn write_repeat(r: &Repeat, whole_day: bool, utc_until: bool) -> Result<String, 
 
 /// Minutes before the start, for an alarm the form can show: one set
 /// relative to the start, before it or at it.
-fn reminder_minutes(alarm: &Component) -> Option<i64> {
+pub fn reminder_minutes(alarm: &Component) -> Option<i64> {
     let trigger = alarm.get("TRIGGER")?;
     if trigger.param("RELATED").is_some_and(|p| p.values.iter().any(|v| v.eq_ignore_ascii_case("END"))) {
         return None;
@@ -681,6 +681,14 @@ pub fn set_my_status(calendar: &mut Component, mine: &[String], answer: &str) ->
         }
     }
     Ok(found)
+}
+
+/// An event's notifications, as minutes before its start.
+pub fn reminders(event: &Component) -> Vec<i64> {
+    let mut out: Vec<i64> = event.children_named("VALARM").filter_map(reminder_minutes).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// The plain text of a property for lists (title, place).

@@ -15,6 +15,7 @@ import { showMerge, showTrash, importDialog } from './pages.js';
 import { showSettings, appOfTab } from './settings.js';
 import { showCalendar, parseCalendarRoute, renderCalendarSide, calendarKey, refreshCalendar, closePopover, calendarHome } from './calendar.js';
 import { showEventEditor, calEditorIsDirty } from './calendit.js';
+import { startNotifier } from './notify.js';
 
 const root = document.getElementById('app');
 let mainEl, sideEl, searchEl, accountEl;
@@ -456,6 +457,7 @@ async function start() {
     return;
   }
   frame();
+  startNotifier();
   onChange(() => { renderAccount(); renderSide(); renderMain({ keepScroll: true }); });
   window.addEventListener('hashchange', onRoute);
   document.addEventListener('keydown', onKey);

@@ -118,6 +118,16 @@ press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
   Export, unzip the download, then a calendar's ⋮ → **Import events** with
   one of the `.ics` files. Importing twice changes nothing.
 
+### Notifications
+
+Phones show an event's notifications through their calendar app. On a
+computer, keep Davit open in a tab: **Settings → Notifications → Allow
+notifications in this browser**, and reminders appear as system
+notifications (with a soft chime, if you like). Birthdays and anniversaries
+from your contacts can remind you on the day at a time you choose. The same
+page sets what a new event's notification is, for timed and for all-day
+events. Browsers allow notifications only on an HTTPS address.
+
 ### Invitations
 
 Set up your address once under **Settings → Invitations**: choose your

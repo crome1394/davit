@@ -30,6 +30,7 @@ export const prefs = {
   weekStart: () => Number(setting('weekStart', 0)),
   length: () => Number(setting('eventLength', 60)),
   reminder: () => Number(setting('reminder', 10)),
+  allDayReminder: () => Number(setting('allDayReminder', -1)),
   pictures: () => setting('pictures', true) !== false,
 };
 const startOfWeek = (d) => addDays(parseDay(ymd(d)), -((d.getDay() - prefs.weekStart() + 7) % 7));
@@ -787,6 +788,12 @@ async function removeEvent(it, data) {
   } catch (e) { showError(e); }
 }
 
+// What a new event starts with, from Settings → Notifications.
+export function defaultReminders(allDay) {
+  const m = allDay ? prefs.allDayReminder() : prefs.reminder();
+  return m < 0 ? [] : [m];
+}
+
 // ------------------------------------------------------- creating quickly
 
 function quickCreate(ev, { allDay, start, end }) {
@@ -799,7 +806,7 @@ function quickCreate(ev, { allDay, start, end }) {
   const titleIn = h('input', { class: 'input big', placeholder: 'Add title', 'aria-label': 'Title' });
   const pick = h('select', { class: 'input', 'aria-label': 'Calendar' }, calendars.map((c) => h('option', { value: c.id }, c.name)));
   const form = () => ({
-    title: titleIn.value.trim(), allDay, timezone: TZ, busy: !allDay, status: 'confirmed', reminders: allDay || prefs.reminder() < 0 ? [] : [prefs.reminder()],
+    title: titleIn.value.trim(), allDay, timezone: TZ, busy: !allDay, status: 'confirmed', reminders: defaultReminders(allDay),
     start: allDay ? ymd(s) : fmtLocal(s), end: allDay ? ymd(e) : fmtLocal(e),
   });
   const save = async () => {

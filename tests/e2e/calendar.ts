@@ -294,6 +294,22 @@ await p.waitForSelector(".popover .card-guests");
 check("the card lists the guests and their answers", (await text(".popover .card-guests")).includes("1 guest · 1 waiting") && (await text(".popover .card-guests")).includes("ada@example.com · organiser"));
 await p.keyboard.press("Escape");
 
+// ---- notifications
+await p.goto(`${BASE}/#/settings/notifications`);
+await p.waitForSelector(".settings-body .card");
+check("notification settings explain the browser's part", (await text(".settings-body")).includes("Show reminders while Davit is open") && (await text(".settings-body")).includes("Birthdays and anniversaries"));
+await shot("calendar-notifications");
+// A reminder due a minute from now shows (here, inside the page).
+// Rounded down to the minute, the reminder falls 30 to 90 seconds after now.
+const soon = new Date(Date.now() + 150000);
+const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+await api("POST", `/calendars/${cal}/events`, { tz, event: { title: "Call the dentist", start: stamp(soon), end: stamp(new Date(soon.getTime() + 1800000)), timezone: tz, busy: true, status: "confirmed", reminders: [1] } });
+await p.goto(`${BASE}/#/calendar/day/${todayYmd}`);
+await p.reload({ waitUntil: "load" });
+await p.waitForSelector(".tg-col");
+await p.waitForFunction(() => document.querySelector("#toasts")!.textContent!.includes("Call the dentist"), { timeout: 150000 });
+check("a reminder appears when it is due", (await text("#toasts")).includes("Call the dentist"));
+
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });
 await p.goto(`${BASE}/#/calendar/agenda/2026-12-06`);

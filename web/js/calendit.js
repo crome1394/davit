@@ -5,8 +5,9 @@ import { get, post, put } from './api.js';
 import { state as app, loadContacts } from './app.js';
 import { h, add, clear, icon, iconButton, button, menu, closeMenu, toast, showError, confirmDialog, dialog } from './dom.js';
 import { go } from './app.js';
-import { TZ, cal, loadCalendars, colorOf, askScope, describeRepeat, calendarHome, parseDay, parseLocal, fmtLocal, ymd, addDays, reminderText, EVENT_COLORS, hexOf, prefs } from './calendar.js';
+import { TZ, cal, loadCalendars, colorOf, askScope, describeRepeat, calendarHome, parseDay, parseLocal, fmtLocal, ymd, addDays, reminderText, EVENT_COLORS, hexOf, prefs, defaultReminders } from './calendar.js';
 import { themeOf, scene } from './themes.js';
+import { refreshReminders } from './notify.js';
 
 let initial = '';
 let current = () => '';
@@ -68,7 +69,7 @@ export async function showEventEditor(main, route) {
     sessionStorage.removeItem('davit.cal.draft');
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1);
-    v = draft || { title: '', allDay: false, start: fmtLocal(start), end: fmtLocal(new Date(start.getTime() + prefs.length() * 60000)), timezone: TZ, reminders: prefs.reminder() < 0 ? [] : [prefs.reminder()], busy: true, status: 'confirmed' };
+    v = draft || { title: '', allDay: false, start: fmtLocal(start), end: fmtLocal(new Date(start.getTime() + prefs.length() * 60000)), timezone: TZ, reminders: defaultReminders(false), busy: true, status: 'confirmed' };
     v = { location: '', description: '', url: '', repeat: null, color: '', guests: [], organizer: '', ...v };
     calId = (draft && draft.calId) || (cal.calendars.find((c) => !cal.hidden.has(c.id)) || cal.calendars[0]).id;
   }
@@ -162,7 +163,7 @@ export async function showEventEditor(main, route) {
 
   let reminders = [...v.reminders];
   const remBox = h('div', { class: 'reminders' });
-  const REM = [[0, 'At the start'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before'], [1440, '1 day before'], [2880, '2 days before'], [10080, '1 week before']];
+  const REM = [[0, 'At the start'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before'], [420, 'The day before at 17:00'], [900, 'The day before at 9:00'], [1440, '1 day before'], [2880, '2 days before'], [10080, '1 week before']];
   const drawRem = () => add(clear(remBox), reminders.map((m, i) => {
     const sel = h('select', { class: 'input', 'aria-label': 'Notification' }, (REM.some(([x]) => x === m) ? REM : [[m, reminderText(m)], ...REM]).map(([x, l]) => h('option', { value: x, selected: x === m }, l)));
     sel.onchange = () => { reminders[i] = Number(sel.value); };
@@ -318,6 +319,7 @@ export async function showEventEditor(main, route) {
         const r = await post(`/calendars/${target}/events`, { tz: TZ, event: form, notify });
         initial = '';
         mailedToast(r, 'Event saved.');
+        refreshReminders();
         go(`#/calendar/${cal.view}/${form.start.slice(0, 10)}`);
         return;
       }
@@ -333,6 +335,7 @@ export async function showEventEditor(main, route) {
       const r = await put(`/events/${route.id}`, { etag: data.etag, tz: TZ, scope, at: at || null, calId: target, event: form, notify });
       initial = '';
       mailedToast(r, 'Event saved.');
+      refreshReminders();
       back();
     } catch (e) {
       if (e.data && e.data.conflict) toast(e.message, { error: true, action: { label: 'Reload', run: () => { initial = ''; showEventEditor(main, route); } } });

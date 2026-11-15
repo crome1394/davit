@@ -53,7 +53,7 @@ browser ────────┘                           └────►
 | `src/fetch.rs` | Downloading a photo a card holds only as a link; the only outbound request, on the owner's request, to public `https` addresses |
 | `src/backup.rs` | Backup files, encryption, restore, the background scheduler |
 | `src/web.rs` | Serving `web/` |
-| `web/` | The UI: `index.html`, `app.css`, ES modules in `web/js/` (`calendar.js` the calendar views, `calendit.js` its editor, `themes.js` the event pictures) |
+| `web/` | The UI: `index.html`, `app.css`, ES modules in `web/js/` (`calendar.js` the calendar views, `calendit.js` its editor, `themes.js` the event pictures, `notify.js` reminders in the browser) |
 
 ## The rule that prevents degradation
 

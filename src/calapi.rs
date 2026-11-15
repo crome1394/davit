@@ -288,6 +288,7 @@ async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Peri
                     "busy": !event::plain(comp, "TRANSP").eq_ignore_ascii_case("TRANSPARENT"),
                     "color": event::plain(comp, "COLOR"),
                     "rsvp": event::my_status(comp, &mine),
+                    "reminders": event::reminders(comp),
                 }));
             }
         }
@@ -318,6 +319,7 @@ async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Peri
                     "busy": !event::plain(comp, "TRANSP").eq_ignore_ascii_case("TRANSPARENT"),
                     "color": "",
                     "rsvp": null,
+                    "reminders": [],
                 }));
             }
         }

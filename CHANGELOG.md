@@ -26,6 +26,12 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Notifications**: while Davit is open in a browser tab, event reminders
+  (and, if wanted, birthdays and anniversaries at a set time) appear as
+  system notifications, with an optional soft chime; without the browser's
+  permission they appear inside the page. Settings → Notifications also
+  holds the default reminders for new timed and all-day events.
+
 - **Invitations by email**, with any provider that offers SMTP and IMAP with
   an app password (presets for Gmail, iCloud, Yahoo, Fastmail, Outlook.com;
   any other by its settings): guests in the event editor; invitations,

@@ -871,6 +871,9 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .server-fields .pair { display: flex; gap: 8px; }
 .server-fields .pair .input:first-child { flex: 1 1 auto; }
 .form-error.inline { display: inline; margin-left: 6px; font-size: .85rem; }
+.ok-line { color: #15803d; }
+.permission { margin: 4px 0 12px 28px; }
+.permission .card-foot { margin: 0; }
 .trash-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 
 /* ---- themes: banners on event cards (drawn in themes.js) */

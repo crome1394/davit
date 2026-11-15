@@ -4,6 +4,7 @@ import { api, get, post, put, del } from './api.js';
 import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
 import { state, go, loadSession, loadContacts, changed, saveSettings, setting, meContact, setMe, sorted } from './app.js';
 import { cal, loadCalendars, subscribeDialog, subSettings, refreshSub, unsubscribe } from './calendar.js';
+import { notifyPrefs, notifyState, askPermission, show, chime } from './notify.js';
 
 // Settings come in groups: what both apps share, then each app's own, then
 // what only the administrator sees. More are added as features arrive, so
@@ -11,7 +12,7 @@ import { cal, loadCalendars, subscribeDialog, subSettings, refreshSub, unsubscri
 export const GROUPS = [
   ['General', [['account', 'Account', 'user'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'shield'], ['sync', 'Phone sync', 'sync']]],
   ['Contacts', [['contacts', 'Contacts', 'users'], ['books', 'Address books', 'book']]],
-  ['Calendar', [['calendar', 'Calendar', 'calendar'], ['invitations', 'Invitations', 'mail'], ['subscriptions', 'Subscriptions', 'link']]],
+  ['Calendar', [['calendar', 'Calendar', 'calendar'], ['notifications', 'Notifications', 'bell'], ['invitations', 'Invitations', 'mail'], ['subscriptions', 'Subscriptions', 'link']]],
   ['Administration', [['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']], true],
 ];
 // The tabs that belong to one app; the rest are shared.
@@ -535,7 +536,6 @@ async function calendar() {
     card('Calendar',
       select('weekStart', 0, [[0, 'Sunday'], [1, 'Monday'], [6, 'Saturday']], 'Week starts on'),
       select('eventLength', 60, [[15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours']], 'Length of a new event'),
-      select('reminder', 10, [[-1, 'None'], [0, 'At the start'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before']], 'Notification on a new event', 'Phones show it; each event can have its own.'),
       h('label', { class: 'check' }, pictures, h('span', {}, 'Pictures on event cards (birthdays, flights, trips…)'))),
   ];
 }
@@ -662,5 +662,38 @@ async function invitations(redraw) {
   ];
 }
 
-const PAGES = { account, appearance, security, sync, contacts, books, calendar, invitations, subscriptions, people, backups, server };
+async function notifications(redraw) {
+  const stateNow = notifyState();
+  const on = h('input', { type: 'checkbox', checked: notifyPrefs.enabled(), onchange: () => { notifyPrefs.setEnabled(on.checked); redraw(); } });
+  const sound = h('input', { type: 'checkbox', checked: notifyPrefs.sound(), onchange: () => { notifyPrefs.setSound(sound.checked); if (sound.checked) chime(); } });
+  const select = (key, fallback, options, label, hint) => {
+    const el = h('select', { class: 'input', onchange: () => saveSettings({ [key]: Number(el.value) }) },
+      options.map(([v, t]) => h('option', { value: v, selected: Number(setting(key, fallback)) === v }, t)));
+    return field(label, el, hint);
+  };
+  const bdays = h('input', { type: 'checkbox', checked: notifyPrefs.birthdays(), onchange: () => saveSettings({ birthdayReminders: bdays.checked }) });
+  const bdayTime = h('input', { class: 'input', type: 'time', value: notifyPrefs.birthdayTime(), onchange: () => saveSettings({ birthdayTime: bdayTime.value || '09:00' }) });
+  const permission = {
+    granted: h('p', { class: 'hint ok-line' }, 'This browser shows Davit\'s notifications.'),
+    denied: h('p', { class: 'form-error' }, 'This browser blocks Davit\'s notifications. Allow them in the site settings (the lock or icon beside the address), then reload. Until then reminders appear inside the page.'),
+    unavailable: h('p', { class: 'form-error' }, window.isSecureContext ? 'This browser cannot show notifications.' : 'Browsers only allow notifications on an HTTPS address. Open Davit through its https:// address to turn them on; until then reminders appear inside the page.'),
+    default: h('div', { class: 'card-foot start' }, button('Allow notifications in this browser', async () => { await askPermission(); redraw(); }, { kind: 'primary', icon: 'bell' })),
+  }[stateNow];
+  return [
+    card('In this browser',
+      h('p', { class: 'hint' }, 'While Davit is open in a tab, an event\'s notifications appear on this computer. Your phone shows them by itself, through its calendar app.'),
+      h('label', { class: 'check' }, on, h('span', {}, 'Show reminders while Davit is open')),
+      on.checked ? h('div', { class: 'permission' }, permission) : null,
+      h('label', { class: 'check' }, sound, h('span', {}, 'Play a soft chime')),
+      h('div', { class: 'card-foot start' }, button('Show a test notification', () => show('Davit', 'Notifications work in this browser.', null, null)))),
+    card('New events',
+      select('reminder', 10, [[-1, 'None'], [0, 'At the start'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [1440, '1 day before']], 'Timed events', 'Each event can have its own; this is what a new one starts with.'),
+      select('allDayReminder', -1, [[-1, 'None'], [900, 'The day before at 9:00'], [420, 'The day before at 17:00'], [2340, 'Two days before at 9:00'], [10980, 'A week before at 9:00']], 'All-day events')),
+    card('Birthdays and anniversaries',
+      h('label', { class: 'check' }, bdays, h('span', {}, 'Remind me on the day (from your contacts)')),
+      field('At', bdayTime)),
+  ];
+}
+
+const PAGES = { account, appearance, security, sync, contacts, books, calendar, notifications, invitations, subscriptions, people, backups, server };
 

@@ -21,7 +21,9 @@ CalDAV, and have a web interface for everything else.
 | | |
 |---|---|
 | **Sync** | Standard CardDAV and CalDAV, built with DAVx5 in mind; incremental sync, conflict checks |
-| **Calendar** | Day, week, month and schedule views; repeating events (change one, the rest, or all); drag to move; reminders; birthdays from your contacts; `.ics` import from Google |
+| **Calendar** | Day, week, month and schedule views; repeating events (change one, the rest, or all); drag to move; colours; birthdays from your contacts; `.ics` import from Google |
+| **Invitations** | Guests by email through your own provider (Gmail, iCloud, Yahoo, Fastmail, any SMTP/IMAP); answers read back; subscribe to calendars by address |
+| **Notifications** | Reminders on the phone through DAVx5, and in the browser while Davit is open |
 | **Nothing lost** | Cards and events are stored as sent; an edit changes only the edited lines, unknown fields stay |
 | **Contacts** | Names, phones, emails, addresses, dates, websites, chat, relations, custom fields, photos |
 | **Organise** | Labels (both ways phones store groups), stars, search, sort, several address books |
