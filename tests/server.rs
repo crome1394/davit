@@ -1042,8 +1042,9 @@ async fn invitations_by_email() {
         let settings = davit::mail::settings(&conn, user.id).unwrap().unwrap();
         let uid = davit::cal::event(&conn, user.id, id).unwrap().unwrap().uid;
         let reply = reply.replace("UID_HERE", &uid);
-        assert_eq!(davit::mail::apply(&conn, &user, &settings, "mallory@example.com", &reply).unwrap(), None);
-        assert_eq!(davit::mail::apply(&conn, &user, &settings, "kim@example.com", &reply).unwrap(), Some("reply"));
+        assert_eq!(davit::mail::apply(&conn, &user, &settings, "mallory@example.com", &reply).unwrap(), Err("a reply sent from an address that is not among the guests"));
+        assert_eq!(davit::mail::apply(&conn, &user, &settings, "kim@example.com", &reply).unwrap(), Ok("reply"));
+        assert!(davit::mail::apply(&conn, &user, &settings, "kim@example.com", &reply).unwrap().is_err(), "the same answer twice changes nothing");
     }
     let open = s.api("GET", &format!("/api/events/{id}?tz=UTC"), &cookie, Value::Null).await.json();
     assert_eq!(open["event"]["guests"][0]["status"], json!("accepted"));
@@ -1059,8 +1060,8 @@ async fn invitations_by_email() {
         let conn = s.state.db.lock();
         let user = davit::db::user_by_name(&conn, "ada").unwrap().unwrap();
         let settings = davit::mail::settings(&conn, user.id).unwrap().unwrap();
-        assert_eq!(davit::mail::apply(&conn, &user, &settings, "someone@example.com", invite).unwrap(), None, "only the organiser may invite");
-        assert_eq!(davit::mail::apply(&conn, &user, &settings, "boss@example.com", invite).unwrap(), Some("invitation"));
+        assert_eq!(davit::mail::apply(&conn, &user, &settings, "someone@example.com", invite).unwrap(), Err("an invitation not sent by its organiser"));
+        assert_eq!(davit::mail::apply(&conn, &user, &settings, "boss@example.com", invite).unwrap(), Ok("invitation"));
     }
     let list = s.api("GET", "/api/events?from=2026-03-10&to=2026-03-11&tz=UTC", &cookie, Value::Null).await.json();
     let review = list["events"].as_array().unwrap().iter().find(|e| e["title"] == json!("Review")).unwrap().clone();

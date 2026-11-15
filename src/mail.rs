@@ -342,6 +342,9 @@ pub struct Checked {
     pub replies: usize,
     pub invitations: usize,
     pub cancellations: usize,
+    /// For each calendar message looked at: what it was and what became of
+    /// it. Without addresses, so it can be logged and shown.
+    pub notes: Vec<String>,
 }
 
 /// Whether the provider's own checks said the sender is forged.
@@ -350,17 +353,21 @@ fn forged(raw: &str) -> bool {
     lower.contains("dmarc=fail") || (lower.contains("spf=fail") && lower.contains("dkim=fail"))
 }
 
+/// What became of one calendar message: the kind of change it made, or
+/// why it changed nothing.
+pub type Outcome = std::result::Result<&'static str, &'static str>;
+
 /// Applies one calendar message that arrived from `from` to the account's
-/// calendars. Returns what kind of change it made, if any.
+/// calendars.
 pub fn apply(
     conn: &Connection,
     user: &db::User,
     s: &Settings,
     from: &str,
     text: &str,
-) -> Result<Option<&'static str>> {
+) -> Result<Outcome> {
     let Some(msg) = itip::incoming(text) else {
-        return Ok(None);
+        return Ok(Err("not a calendar message Davit can read (no METHOD or UID)"));
     };
     let mine = crate::calapi::my_addresses(conn, user)?;
     let home = chrono_tz::UTC;
@@ -379,24 +386,29 @@ pub fn apply(
     };
     match msg.method.as_str() {
         "REPLY" if s.read_replies => {
-            let Some(e) = found else { return Ok(None) };
+            let Some(e) = found else { return Ok(Err("a reply to an event that is not in any of your calendars")) };
             let mut stored = ical::parse(&e.ical).map_err(|x| anyhow::anyhow!(x.0))?;
             // Only for events this account organises, and only the line of
             // the guest who sent the answer.
-            if !itip::organizer(&stored).is_some_and(|o| mine.contains(&o))
-                || !itip::apply_reply(&mut stored, &msg.object, from)
-            {
-                return Ok(None);
+            if !itip::organizer(&stored).is_some_and(|o| mine.contains(&o)) {
+                return Ok(Err("a reply to an event you do not organise"));
+            }
+            if !itip::guests(&stored).iter().any(|(g, _)| g == from) {
+                return Ok(Err("a reply sent from an address that is not among the guests"));
+            }
+            if !itip::apply_reply(&mut stored, &msg.object, from) {
+                return Ok(Err("a reply that changes nothing (already recorded, or it names another guest)"));
             }
             store(e.cal_id, &e.href, &stored, "email: reply")?;
-            Ok(Some("reply"))
+            Ok(Ok("reply"))
         }
         "REQUEST" if s.add_invitations => {
             // From the organiser only, and only if it invites this account.
-            if itip::organizer(&msg.object).as_deref() != Some(from)
-                || mine.contains(&from.to_string())
-            {
-                return Ok(None);
+            if itip::organizer(&msg.object).as_deref() != Some(from) {
+                return Ok(Err("an invitation not sent by its organiser"));
+            }
+            if mine.contains(&from.to_string()) {
+                return Ok(Err("an invitation you sent yourself"));
             }
             let invites_me = msg
                 .object
@@ -405,11 +417,11 @@ pub fn apply(
                 .flat_map(|c| c.all("ATTENDEE"))
                 .any(|a| mine.contains(&event::address(a)));
             if !invites_me {
-                return Ok(None);
+                return Ok(Err("an invitation that does not invite any of your addresses"));
             }
             let old = found.as_ref().and_then(|e| ical::parse(&e.ical).ok());
             let Some(fresh) = itip::apply_request(old.as_ref(), &msg.object, &mine) else {
-                return Ok(None);
+                return Ok(Err("an older version of an invitation already stored"));
             };
             if let Some(e) = found {
                 store(e.cal_id, &e.href, &fresh, "email: invitation updated")?;
@@ -419,20 +431,23 @@ pub fn apply(
                 let href = cal::href_for(conn, target, &msg.uid)?;
                 store(target, &href, &fresh, "email: invitation")?;
             }
-            Ok(Some("invitation"))
+            Ok(Ok("invitation"))
         }
         "CANCEL" if s.add_invitations => {
-            let Some(e) = found else { return Ok(None) };
+            let Some(e) = found else { return Ok(Err("a cancellation of an event that is not in any of your calendars")) };
             let mut stored = ical::parse(&e.ical).map_err(|x| anyhow::anyhow!(x.0))?;
-            if itip::organizer(&stored).as_deref() != Some(from)
-                || !itip::apply_cancel(&mut stored, &msg.object, home)
-            {
-                return Ok(None);
+            if itip::organizer(&stored).as_deref() != Some(from) {
+                return Ok(Err("a cancellation not sent by the organiser"));
+            }
+            if !itip::apply_cancel(&mut stored, &msg.object, home) {
+                return Ok(Err("a cancellation that changes nothing"));
             }
             store(e.cal_id, &e.href, &stored, "email: cancelled")?;
-            Ok(Some("cancellation"))
+            Ok(Ok("cancellation"))
         }
-        _ => Ok(None),
+        "REPLY" => Ok(Err("a reply, but recording replies is turned off")),
+        "REQUEST" | "CANCEL" => Ok(Err("an invitation, but adding invitations is turned off")),
+        _ => Ok(Err("a calendar message of a kind Davit does not act on (such as PUBLISH)")),
     }
 }
 
@@ -442,6 +457,7 @@ pub fn check(
     db: &parking_lot::Mutex<Connection>,
     data: &Path,
     user_id: i64,
+    rescan_days: Option<i64>,
 ) -> Result<Checked, String> {
     let (s, secret, user) = {
         let conn = db.lock();
@@ -462,13 +478,12 @@ pub fn check(
         let validity = i64::try_from(session.inbox()?).unwrap_or(0);
         // A new UIDVALIDITY means old numbers mean nothing: start afresh
         // from two weeks back.
-        let after = if validity == s.uidvalidity {
-            u64::try_from(s.last_uid).unwrap_or(0)
-        } else {
-            0
-        };
-        let uids = session.search(after, &imap_date(now() - 14 * 86400))?;
-        let last = uids.last().copied().map_or(after, |u| u.max(after));
+        let known = if validity == s.uidvalidity { u64::try_from(s.last_uid).unwrap_or(0) } else { 0 };
+        // Asked to look again: everything of the last few days, whether
+        // seen before or not (applying a message twice changes nothing).
+        let after = if rescan_days.is_some() { 0 } else { known };
+        let uids = session.search(after, &imap_date(now() - rescan_days.unwrap_or(14) * 86400))?;
+        let last = uids.last().copied().map_or(known, |u| u.max(known));
         let mut done = Checked::default();
         for uid in session.with_calendar(&uids)? {
             let raw = session.fetch(uid)?;
@@ -482,13 +497,16 @@ pub fn check(
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
-            if from.is_empty()
-                || parsed
-                    .header_raw("Authentication-Results")
-                    .is_some_and(forged)
-            {
+            let domain = from.rsplit('@').next().unwrap_or("").to_string();
+            if from.is_empty() {
+                done.notes.push(format!("message {uid}: skipped, it names no sender"));
                 continue;
             }
+            if parsed.header_raw("Authentication-Results").is_some_and(forged) {
+                done.notes.push(format!("message {uid} from @{domain}: skipped, your provider marked the sender as forged"));
+                continue;
+            }
+            let mut any = false;
             for part in &parsed.parts {
                 let is_calendar = part.is_content_type("text", "calendar")
                     || part
@@ -499,15 +517,25 @@ pub fn check(
                 }
                 let text = String::from_utf8_lossy(part.contents()).into_owned();
                 let conn = db.lock();
-                match apply(&conn, &user, &s, &from, &text) {
-                    Ok(Some("reply")) => done.replies += 1,
-                    Ok(Some("invitation")) => done.invitations += 1,
-                    Ok(Some(_)) => done.cancellations += 1,
-                    Ok(None) => {}
-                    Err(e) => tracing::warn!("a calendar message could not be applied: {e:#}"),
-                }
+                any = true;
+                let note = match apply(&conn, &user, &s, &from, &text) {
+                    Ok(Ok(kind)) => {
+                        match kind {
+                            "reply" => done.replies += 1,
+                            "invitation" => done.invitations += 1,
+                            _ => done.cancellations += 1,
+                        }
+                        format!("applied: {kind}")
+                    }
+                    Ok(Err(why)) => format!("skipped, {why}"),
+                    Err(e) => format!("could not be applied: {e:#}"),
+                };
+                done.notes.push(format!("message {uid} from @{domain}: {note}"));
                 // One calendar per message is enough.
                 break;
+            }
+            if !any {
+                done.notes.push(format!("message {uid} from @{domain}: skipped, no calendar part found in it"));
             }
         }
         session.logout();
@@ -543,8 +571,13 @@ pub async fn scheduler(state: State) {
                 return;
             };
             for s in list {
-                if let Err(why) = check(&st.db, &st.cfg.data, s.user_id) {
-                    tracing::warn!("checking mail for account {} failed: {why}", s.user_id);
+                match check(&st.db, &st.cfg.data, s.user_id, None) {
+                    Ok(done) => {
+                        for note in &done.notes {
+                            tracing::info!("mail for account {}: {note}", s.user_id);
+                        }
+                    }
+                    Err(why) => tracing::warn!("checking mail for account {} failed: {why}", s.user_id),
                 }
             }
         })
@@ -717,7 +750,7 @@ async fn api_test(AxState(state): AxState<State>, auth: Auth) -> R {
 async fn api_check(AxState(state): AxState<State>, auth: Auth) -> R {
     let st = state.clone();
     let id = auth.user.id;
-    let done = tokio::task::spawn_blocking(move || check(&st.db, &st.cfg.data, id))
+    let done = tokio::task::spawn_blocking(move || check(&st.db, &st.cfg.data, id, Some(3)))
         .await
         .map_err(|e| anyhow::anyhow!(e))?
         .map_err(|why| bad(&why))?;

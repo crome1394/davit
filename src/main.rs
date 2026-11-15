@@ -16,6 +16,10 @@ Usage:
   davit user passwd <name>      set an account's password
   davit user reset-2fa <name>   turn off two-step sign-in for an account
   davit user list               list accounts
+  davit mail check <name> [--days N]
+                                read the last N days (3) of an account's inbox
+                                again and say what became of each calendar
+                                message
   davit backup                  write a backup now
   davit backup --before-upgrade the same, kept only until newer ones exist
   davit restore <file>          replace the database with a backup's copy
@@ -76,6 +80,8 @@ fn main() -> Result<()> {
         ["user", "passwd", name] => user_passwd(name),
         ["user", "reset-2fa", name] => user_reset_2fa(name),
         ["user", "list"] => user_list(),
+        ["mail", "check", name] => mail_check(name, 3),
+        ["mail", "check", name, "--days", days] => mail_check(name, days.parse().unwrap_or(3)),
         ["backup"] => backup_now("manual"),
         ["backup", "--before-upgrade"] => backup_now("upgrade"),
         ["restore", file] => restore(file),
@@ -173,6 +179,23 @@ fn user_list() -> Result<()> {
         println!("{}{}", u.username, if notes.is_empty() { String::new() } else { format!("  ({})", notes.join(", ")) });
     }
     Ok(())
+}
+
+fn mail_check(name: &str, days: i64) -> Result<()> {
+    let cfg = Config::from_env()?;
+    let conn = open_db(&cfg)?;
+    let user = db::user_by_name(&conn, name)?.with_context(|| format!("no account named {name}"))?;
+    let lock = parking_lot::Mutex::new(conn);
+    match davit::mail::check(&lock, &cfg.data, user.id, Some(days.clamp(1, 30))) {
+        Ok(done) => {
+            for note in &done.notes {
+                println!("{note}");
+            }
+            println!("{} replies, {} invitations, {} cancellations applied.", done.replies, done.invitations, done.cancellations);
+            Ok(())
+        }
+        Err(why) => bail!("{why}"),
+    }
 }
 
 fn backup_now(tag: &str) -> Result<()> {
