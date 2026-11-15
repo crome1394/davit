@@ -94,6 +94,8 @@ press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
   to move it; drag its bottom edge to make it longer or shorter. For a
   repeating event Davit asks whether the change is for this event, this
   and the following ones, or all of them, as phones do.
+- **Right-click** an event for a quick menu: answer an invitation (yes, no,
+  maybe), pick a colour, edit or delete.
 - **Repeating:** the usual choices (daily, weekly on a day, every weekday,
   monthly on a date or on, say, the second Tuesday, yearly) or **Custom**.
   A rule made elsewhere that the form cannot show is kept exactly as it is.

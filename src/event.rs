@@ -582,6 +582,55 @@ pub fn remove_following(calendar: &mut Component, home: Tz, due: DateTime<Utc>) 
     Ok(end_before(calendar, home, due)? > 0)
 }
 
+// ----------------------------------------------------------- invitations
+
+/// The address of an `ATTENDEE` or `ORGANIZER` line, lower-case, without
+/// `mailto:`.
+pub fn address(prop: &Prop) -> String {
+    let v = unescape(&prop.value).trim().to_ascii_lowercase();
+    v.strip_prefix("mailto:").unwrap_or(&v).trim().to_string()
+}
+
+fn partstat(prop: &Prop) -> String {
+    prop.param("PARTSTAT").and_then(|p| p.values.first()).map_or_else(|| "needs-action".into(), |v| v.to_ascii_lowercase())
+}
+
+/// How the person with one of `mine` addresses answered an invitation to
+/// this event: `needs-action`, `accepted`, `declined` or `tentative`.
+/// `None` when they are not invited, or organise it themselves.
+pub fn my_status(event: &Component, mine: &[String]) -> Option<String> {
+    if event.get("ORGANIZER").is_some_and(|o| mine.contains(&address(o))) {
+        return None;
+    }
+    event.all("ATTENDEE").find(|a| mine.contains(&address(a))).map(partstat)
+}
+
+/// Records an answer to an invitation on every copy of the event in the
+/// calendar object. Returns false when none of `mine` is invited.
+pub fn set_my_status(calendar: &mut Component, mine: &[String], answer: &str) -> Result<bool, String> {
+    let value = match answer {
+        "accepted" | "declined" | "tentative" => answer.to_ascii_uppercase(),
+        _ => return Err("Answer yes, no or maybe.".into()),
+    };
+    let mut found = false;
+    for event in calendar.children.iter_mut().filter(|c| is_event(c)) {
+        let mut changed = false;
+        for prop in event.props.iter_mut().filter(|p| p.name == "ATTENDEE" && mine.contains(&address(p))) {
+            if partstat(prop) != answer {
+                prop.params.retain(|x| x.name != "PARTSTAT" && x.name != "RSVP");
+                prop.params.push(crate::vcard::Param { name: "PARTSTAT".into(), values: vec![value.clone()] });
+                prop.touch();
+                changed = true;
+            }
+            found = true;
+        }
+        if changed {
+            stamp(event, false);
+        }
+    }
+    Ok(found)
+}
+
 /// The plain text of a property for lists (title, place).
 pub fn plain(event: &Component, name: &str) -> String {
     event.get(name).map(|p| unescape(&p.value)).unwrap_or_default().trim().to_string()
@@ -823,6 +872,20 @@ mod tests {
         v.color = String::new();
         edit_all(&mut cal, NY, &v).unwrap();
         assert!(!cal.to_text().contains("COLOR"), "back to the calendar's colour");
+    }
+
+    #[test]
+    fn answers_an_invitation() {
+        let text = PHONE.replace("ATTENDEE;CN=\"Lee, Sam\":mailto:sam@example.com", "ORGANIZER;CN=Boss:mailto:boss@example.com\r\nATTENDEE;CN=\"Lee, Sam\";RSVP=TRUE:mailto:Sam@Example.com");
+        let mut cal = ical::parse(&text).unwrap();
+        let me = vec!["sam@example.com".to_string()];
+        assert_eq!(my_status(&cal.children[0], &me).as_deref(), Some("needs-action"));
+        assert_eq!(my_status(&cal.children[0], &["boss@example.com".to_string()]), None, "the organiser is not asked");
+        assert!(set_my_status(&mut cal, &me, "accepted").unwrap());
+        assert_eq!(my_status(&cal.children[0], &me).as_deref(), Some("accepted"));
+        assert!(cal.to_text().contains("ATTENDEE;CN=\"Lee, Sam\";PARTSTAT=ACCEPTED:mailto:Sam@Example.com"), "{}", cal.to_text());
+        assert!(!set_my_status(&mut cal, &["nobody@example.com".to_string()], "declined").unwrap());
+        assert!(set_my_status(&mut cal, &me, "sometimes").is_err());
     }
 
     #[test]

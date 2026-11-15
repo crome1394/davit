@@ -121,7 +121,7 @@ async function loadItems() {
     const calendar = byId.get(e.calId);
     const color = e.color && CSS.supports('color', e.color) ? hexOf(e.color) : colorOf(calendar);
     return {
-      ...e, kind: 'event', key: `${e.id}|${e.at || ''}`, calendar, color,
+      ...e, kind: 'event', key: `${e.id}|${e.at || ''}`, calendar, color, ownColor: e.color || '',
       s: parseLocal(e.start), e: e.allDay ? addDays(parseDay(e.end), 1) : parseLocal(e.end),
     };
   });
@@ -251,6 +251,7 @@ function chip(it, { timed = false } = {}) {
     timed && !it.allDay ? h('span', { class: 'when' }, timeLabel(it.s, { short: true })) : null,
     h('span', { class: 'what' }, it.title || '(No title)'));
   el.addEventListener('click', (ev) => { ev.stopPropagation(); openCard(it, el); });
+  el.addEventListener('contextmenu', (ev) => eventMenu(ev, it));
   return el;
 }
 
@@ -419,6 +420,7 @@ function timeGrid(days) {
         !short && it.location ? h('span', { class: 'where' }, it.location) : null,
         h('span', { class: 'grip' }));
       el.addEventListener('click', (ev) => { ev.stopPropagation(); if (!el.dragged) openCard(it, el); });
+      el.addEventListener('contextmenu', (ev) => eventMenu(ev, it));
       draggable(el, it, 'grid');
       add(col, el);
     }
@@ -506,6 +508,7 @@ function agendaView() {
         h('span', { class: 'ag-what' }, THEME_ICON[it.theme] ? icon(THEME_ICON[it.theme], 'theme-ic') : null, it.title || '(No title)', it.location ? h('span', { class: 'where' }, it.location) : null));
       row.querySelector('.ag-dot').style.background = it.color;
       row.addEventListener('click', () => openCard(it, row));
+      row.addEventListener('contextmenu', (ev) => eventMenu(ev, it));
       return row;
     }) : [h('p', { class: 'ag-none' }, 'Nothing planned')];
     add(list, h('section', { class: `ag-day${ymd(d) === today ? ' today' : ''}` },
@@ -610,6 +613,67 @@ async function openCard(it, anchor) {
     h('div', { class: 'card-row' }, icon('calendar'), h('span', {}, it.calendar ? it.calendar.name : ''), v.busy ? null : h('span', { class: 'sub' }, ' · Free')));
   popover(anchor, card, { wide: true });
   pop.querySelector('.swatch').style.background = it.color;
+}
+
+// ----------------------------------------------------------- right click
+
+const ANSWERS = [['accepted', 'Yes'], ['declined', 'No'], ['tentative', 'Maybe']];
+
+function eventMenu(ev, it) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  closePopover();
+  const at = { getBoundingClientRect: () => ({ left: ev.clientX, right: ev.clientX, top: ev.clientY, bottom: ev.clientY }) };
+  if (it.kind !== 'event') {
+    menu(at, [{ node: h('div', { class: 'menu-title' }, it.title) }, { label: 'Open contact', icon: 'user', run: () => go(`#/c/${it.contactId}`) }]);
+    return;
+  }
+  const invited = !!it.rsvp;
+  const rsvp = h('div', { class: `menu-rsvp${invited ? '' : ' off'}`, title: invited ? '' : 'Only for invitations you received' },
+    h('span', {}, 'Going?'),
+    ANSWERS.map(([value, label]) => h('button', {
+      type: 'button', class: `rsvp-btn${it.rsvp === value ? ' on' : ''}`, disabled: !invited, 'aria-pressed': String(it.rsvp === value),
+      onclick: () => { closeMenu(); answer(it, value); },
+    }, label)));
+  const swatches = [['', 'Calendar colour', colorOf(it.calendar)], ...EVENT_COLORS.map(([name, label]) => [name, label, hexOf(name)])];
+  const colors = h('div', { class: 'menu-colors' }, swatches.map(([value, label, hex]) => {
+    const b = h('button', { type: 'button', class: `color-dot${it.ownColor === value ? ' on' : ''}`, title: label, 'aria-label': label, onclick: () => { closeMenu(); recolor(it, value); } });
+    b.style.background = hex;
+    return b;
+  }));
+  menu(at, [
+    { node: h('div', { class: 'menu-title' }, it.title || '(No title)') },
+    { node: rsvp },
+    '-',
+    { node: h('div', { class: 'menu-sub' }, 'Colour') },
+    { node: colors },
+    '-',
+    { label: 'Edit', icon: 'edit', run: () => go(`#/calendar/edit/${it.id}${it.at ? `/${encodeURIComponent(it.at)}` : ''}`) },
+    { label: 'Delete', icon: 'trash', danger: true, run: async () => { try { removeEvent(it, await load(it)); } catch (e) { showError(e); } } },
+  ]);
+}
+
+const load = (it) => get(`/events/${it.id}?tz=${encodeURIComponent(TZ)}${it.at ? `&at=${encodeURIComponent(it.at)}` : ''}`);
+
+async function answer(it, value) {
+  try {
+    await post(`/events/${it.id}/reply`, { answer: value });
+    toast(`Answered ${ANSWERS.find(([v]) => v === value)[1].toLowerCase()}.`);
+    refreshCalendar();
+  } catch (e) { showError(e); }
+}
+
+async function recolor(it, value) {
+  try {
+    const data = await load(it);
+    let scope = 'all';
+    if (data.repeats && it.at) {
+      scope = await askScope('Recolour');
+      if (!scope) return;
+    }
+    await put(`/events/${it.id}`, { etag: data.etag, tz: TZ, scope, at: it.at, event: { ...data.event, color: value } });
+    refreshCalendar();
+  } catch (e) { showError(e); }
 }
 
 // -------------------------------------------------------- repeating events

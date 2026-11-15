@@ -26,6 +26,10 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Right-click an event** for a quick menu: answer an invitation yes, no or
+  maybe; give it a colour; edit; delete. Answering works on events where
+  one of your addresses is a guest.
+
 - **Event colours**: an event can have its own colour (stored as RFC 7986
   `COLOR`, so phones show it as well).
 - **Settings → Calendar**: seven colour themes for all of Davit (teal,

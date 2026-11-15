@@ -42,6 +42,7 @@ pub fn routes() -> Router<State> {
         .route("/events", get(events))
         .route("/events/{id}", get(get_event).put(update_event))
         .route("/events/{id}/delete", post(delete_event))
+        .route("/events/{id}/reply", post(reply))
 }
 
 /// The browser's zone; UTC when it names none Davit knows.
@@ -187,6 +188,21 @@ fn repeats(calendar: &Component) -> bool {
     calendar.children.iter().any(|c| is_main(c) && (c.get("RRULE").is_some() || c.get("RDATE").is_some()))
 }
 
+/// The addresses invitations to this account are sent to: those of the
+/// contact marked as the account's own.
+pub(crate) fn my_addresses(conn: &Connection, user: &db::User) -> anyhow::Result<Vec<String>> {
+    let mut out = Vec::new();
+    if let Some((id, ..)) = db::me_card(conn, user)?
+        && let Some(card) = db::card(conn, user.id, id)?
+        && let Ok(parsed) = vcard::parse_one(&card.vcard)
+    {
+        out.extend(contact::view(&parsed).emails.iter().map(|e| e.value.trim().to_ascii_lowercase()).filter(|e| !e.is_empty()));
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
 /// Birthdays and anniversaries from the account's contacts that fall in
 /// `[from, to)`. A 29 February comes on the 28th in other years.
 fn contact_dates(conn: &Connection, user: &db::User, from: NaiveDate, to: NaiveDate) -> anyhow::Result<Vec<Value>> {
@@ -242,6 +258,7 @@ async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Peri
     }
     let (start, end) = (When::Date(from).utc(home), When::Date(to).utc(home));
     let conn = state.db.lock();
+    let mine = my_addresses(&conn, &auth.user)?;
     let mut out = Vec::new();
     for c in cal::calendars(&conn, auth.user.id)? {
         for stored in cal::events_between(&conn, c.id, Some((start.timestamp(), end.timestamp())))? {
@@ -267,6 +284,7 @@ async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Peri
                     "status": event::plain(comp, "STATUS").to_ascii_lowercase(),
                     "busy": !event::plain(comp, "TRANSP").eq_ignore_ascii_case("TRANSPARENT"),
                     "color": event::plain(comp, "COLOR"),
+                    "rsvp": event::my_status(comp, &mine),
                 }));
             }
         }
@@ -447,6 +465,29 @@ async fn delete_event(AxState(state): AxState<State>, auth: Auth, Path(id): Path
         None
     };
     ok(json!({ "deleted": whole, "trashId": trash }))
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    #[serde(default)]
+    etag: String,
+    answer: String,
+}
+
+/// Answers an invitation: yes, no or maybe, for every occurrence.
+async fn reply(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i64>, Json(body): Json<Answer>) -> R {
+    let conn = state.db.lock();
+    let stored = event_of(&conn, &auth, id)?;
+    if !body.etag.is_empty() && body.etag != stored.etag {
+        return Err(changed_elsewhere());
+    }
+    let mine = my_addresses(&conn, &auth.user)?;
+    let mut parsed = parse_stored(&stored)?;
+    if !event::set_my_status(&mut parsed, &mine, &body.answer).map_err(|e| bad(&e))? {
+        return Err(bad("You are not among this event's guests, so there is nothing to answer."));
+    }
+    let put = cal::put_event(&conn, stored.cal_id, &stored.href, &parsed.to_text(), "web: answered").map_err(put_err)?;
+    ok(json!({ "id": put.id, "etag": put.etag, "answer": body.answer }))
 }
 
 // ----------------------------------------------------------------- trash

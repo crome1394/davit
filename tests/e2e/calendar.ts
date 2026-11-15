@@ -203,6 +203,42 @@ await p.goto(`${BASE}/#/settings/appearance`);
 await p.waitForSelector(".theme-pick");
 await clickText(".theme-pick", "Teal");
 
+// ---- right click: colour, answer, delete
+const invitedCal = (await api("GET", "/calendars")).calendars[0].id;
+const meContact = (await api("GET", `/books/${(await api("GET", "/session")).books[0].id}/contacts`)).contacts.find((c: { name: string }) => c.name === "Ada Lovelace");
+await api("PUT", "/account/me", { contactId: meContact.id });
+const invite = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:invite-1\r\nDTSTAMP:20261101T000000Z\r\nDTSTART:20261211T150000Z\r\nDTEND:20261211T160000Z\r\nSUMMARY:Board meeting\r\nORGANIZER;CN=Boss:mailto:boss@example.com\r\nATTENDEE;CN=Ada;RSVP=TRUE:mailto:ada@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+await p.evaluate(async (cal, body) => { await fetch(`/api/calendars/${cal}/import`, { method: "POST", headers: { "X-Davit": "1" }, body }); }, invitedCal, invite);
+await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
+await p.waitForSelector(".tg-ev");
+await sleep(300);
+const board = await p.evaluateHandle(() => [...document.querySelectorAll(".tg-ev")].find((x) => x.textContent!.includes("Board meeting")));
+const bb = (await board.asElement()!.boundingBox())!;
+await p.mouse.click(bb.x + 20, bb.y + 10, { button: "right" });
+await p.waitForSelector(".menu .menu-rsvp");
+check("right click offers an answer, colours, edit and delete", !(await p.$eval(".menu .rsvp-btn", (b) => (b as HTMLButtonElement).disabled)) && (await p.$$(".menu .color-dot")).length === 13 && (await text(".menu")).includes("Delete"));
+await shot("calendar-menu");
+await clickText(".menu .rsvp-btn", "Maybe");
+await sleep(800);
+const answered = (await api("GET", `/events?from=2026-12-11&to=2026-12-12&tz=${encodeURIComponent(tz)}`)).events.find((e: { title: string }) => e.title === "Board meeting");
+check("answering maybe is recorded", answered.rsvp === "tentative", JSON.stringify(answered));
+const dentist = await p.evaluateHandle(() => [...document.querySelectorAll(".tg-ev")].find((x) => x.textContent!.includes("Dentist")));
+const db2 = (await dentist.asElement()!.boundingBox())!;
+await p.mouse.click(db2.x + 20, db2.y + 10, { button: "right" });
+await p.waitForSelector(".menu .color-dot");
+check("an event that is not an invitation cannot be answered", await p.$eval(".menu .rsvp-btn", (b) => (b as HTMLButtonElement).disabled));
+await p.click('.menu .color-dot[title="Basil"]');
+await sleep(900);
+const green = (await api("GET", `/events?from=2026-12-10&to=2026-12-11&tz=${encodeURIComponent(tz)}`)).events.find((e: { title: string }) => e.title === "Dentist");
+check("recolouring from the menu", green.color === "forestgreen", JSON.stringify(green));
+const dentist2 = await p.evaluateHandle(() => [...document.querySelectorAll(".tg-ev")].find((x) => x.textContent!.includes("Dentist")));
+const db3 = (await dentist2.asElement()!.boundingBox())!;
+await p.mouse.click(db3.x + 20, db3.y + 10, { button: "right" });
+await p.waitForSelector(".menu .color-dot");
+await clickText(".menu .menu-item", "Delete");
+await sleep(900);
+check("deleting from the menu", !(await text(".tgrid")).includes("Dentist"));
+
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });
 await p.goto(`${BASE}/#/calendar/agenda/2026-12-06`);
