@@ -102,9 +102,8 @@ press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
 - **Colours:** an event takes its calendar's colour unless you pick its own
   with the round button beside the calendar in the editor. Phones show the
   event's colour too.
-- **Settings → Calendar:** a colour theme for all of Davit, the day the
-  week starts on, the length and notification of a new event, and whether
-  event cards show pictures.
+- **Settings → Calendar:** the day the week starts on, the length and
+  notification of a new event, and whether event cards show pictures.
 - **Birthdays and anniversaries** of your contacts appear by themselves,
   under **Other**. Open one for a link to the contact.
 - **Importing from Google:** Google Calendar → Settings → Import & export →
@@ -139,6 +138,14 @@ give another account a copy of some contacts, export them and import the
 file while signed in as that account.
 
 The same can be done on the server with `davit user add|passwd|reset-2fa`.
+
+## Settings
+
+Settings are grouped down the left: **General** (account, appearance,
+security, phone sync) is shared by contacts and calendar; **Contacts** and
+**Calendar** hold each app's own; **Administration** is for the
+administrator. The gear in the top bar opens the group of the app you are
+in. The colour theme (seven, each light and dark) is under **Appearance**.
 
 ## Server (administrators)
 

@@ -12,7 +12,7 @@ import { showLogin } from './login.js';
 import { showDetail } from './detail.js';
 import { showEditor, editorIsDirty } from './edit.js';
 import { showMerge, showTrash, importDialog } from './pages.js';
-import { showSettings } from './settings.js';
+import { showSettings, appOfTab } from './settings.js';
 import { showCalendar, parseCalendarRoute, renderCalendarSide, calendarKey, refreshCalendar, closePopover, calendarHome } from './calendar.js';
 import { showEventEditor, calEditorIsDirty } from './calendit.js';
 
@@ -64,7 +64,7 @@ function frame() {
       h('a', { class: 'app-link calendar', href: '#/calendar', title: 'Calendar', onclick: (ev) => { ev.preventDefault(); go(calendarHome()); } }, icon('calendar'), h('span', {}, 'Calendar'))),
     h('div', { class: 'search' }, icon('search'), searchEl),
     h('div', { class: 'topbar-end' },
-      iconButton('settings', 'Settings', () => go('#/settings')),
+      iconButton('settings', 'Settings', () => go(inCalendar() ? '#/settings/calendar' : '#/settings/account')),
       accountEl = h('button', { class: 'account', type: 'button', title: 'Account', onclick: accountMenu }),
     ));
   renderAccount();
@@ -106,7 +106,17 @@ function navItem(hash, iconName, label, count, active, extra) {
     count !== null && count !== undefined && count !== '' ? h('span', { class: 'nav-count' }, count) : null, extra || null);
 }
 
-const inCalendar = () => route.name === 'calendar' || route.name === 'cal-edit';
+// Which app the page belongs to: shared settings stay in the app they were
+// opened from.
+let lastApp = 'contacts';
+const inCalendar = () => {
+  if (route.name === 'calendar' || route.name === 'cal-edit') return true;
+  if (route.name === 'settings') {
+    const group = appOfTab(route.tab);
+    return group === 'Calendar' || (group !== 'Contacts' && lastApp === 'calendar');
+  }
+  return false;
+};
 
 function renderSide() {
   if (inCalendar()) { renderCalendarSide(sideEl); return; }
@@ -373,6 +383,7 @@ async function onRoute() {
   closePopover();
   document.body.classList.remove('nav-open');
   document.body.classList.toggle('app-calendar', inCalendar());
+  if (route.name !== 'settings') lastApp = inCalendar() ? 'calendar' : 'contacts';
   renderSide();
   mainEl.className = 'main';
   if (route.name !== 'list') { state.selected.clear(); }

@@ -4,9 +4,17 @@ import { api, get, post, put, del } from './api.js';
 import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
 import { state, go, loadSession, loadContacts, changed, saveSettings, setting, meContact, setMe, sorted } from './app.js';
 
-const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['calendar', 'Calendar', 'calendar'], ['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']];
-// Tabs only an administrator sees.
-const ADMIN_TABS = ['people', 'backups', 'server'];
+// Settings come in groups: what both apps share, then each app's own, then
+// what only the administrator sees. More are added as features arrive, so
+// they are a list down the side, not a row of tabs.
+export const GROUPS = [
+  ['General', [['account', 'Account', 'user'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'shield'], ['sync', 'Phone sync', 'sync']]],
+  ['Contacts', [['contacts', 'Contacts', 'users'], ['books', 'Address books', 'book']]],
+  ['Calendar', [['calendar', 'Calendar', 'calendar']]],
+  ['Administration', [['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']], true],
+];
+// The tabs that belong to one app; the rest are shared.
+export const appOfTab = (tab) => (GROUPS.find(([, tabs]) => tabs.some(([id]) => id === tab)) || ['General'])[0];
 
 function field(label, control, hint) {
   return h('label', { class: 'field' }, h('span', {}, label), control, hint ? h('span', { class: 'hint' }, hint) : null);
@@ -25,18 +33,21 @@ function table(headers, rows, empty) {
 
 export async function showSettings(main, tab) {
   document.title = 'Settings · Davit';
-  main.className = 'main page';
-  const tabs = TABS.filter(([id]) => !ADMIN_TABS.includes(id) || state.session.user.admin);
-  if (!tabs.some(([id]) => id === tab)) tab = 'account';
+  main.className = 'main page settings-page';
+  const groups = GROUPS.filter(([, , adminOnly]) => !adminOnly || state.session.user.admin);
+  const all = groups.flatMap(([, tabs]) => tabs);
+  if (!all.some(([id]) => id === tab)) tab = 'account';
+  const label = all.find(([id]) => id === tab)[1];
+  document.title = `${label} · Settings · Davit`;
+  const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings' }, groups.map(([name, tabs]) => [
+    h('div', { class: 'settings-group' }, name),
+    tabs.map(([id, text, ic]) => h('a', { class: `settings-link${id === tab ? ' active' : ''}`, href: `#/settings/${id}`, 'aria-current': id === tab ? 'page' : null }, icon(ic), h('span', {}, text))),
+  ]));
   const body = h('div', { class: 'settings-body' }, h('p', { class: 'loading' }, 'Loading…'));
-  add(clear(main), 
-    h('div', { class: 'list-head' }, h('h1', {}, 'Settings')),
-    h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label, ic]) =>
-      h('a', { class: 'tab' + (id === tab ? ' active' : ''), href: `#/settings/${id}`, role: 'tab', 'aria-selected': String(id === tab) }, icon(ic), label))),
-    body);
+  add(clear(main), h('div', { class: 'list-head' }, h('h1', {}, 'Settings')), h('div', { class: 'settings-wrap' }, nav, h('div', { class: 'settings-main' }, h('h2', { class: 'settings-title' }, label), body)));
   const redraw = () => showSettings(main, tab);
   try {
-    const parts = await { account, sync, security, books, calendar, people, backups, server }[tab](redraw);
+    const parts = await PAGES[tab](redraw);
     add(clear(body), parts);
   } catch (e) {
     add(clear(body), h('p', { class: 'form-error' }, e.message));
@@ -49,10 +60,6 @@ async function account(redraw) {
   const u = state.session.user;
   const me = meContact();
   const name = h('input', { class: 'input', value: u.displayName });
-  const theme = h('select', { class: 'input', onchange: () => { localStorage.setItem('davit.theme', theme.value); window.dispatchEvent(new Event('davit:theme')); } },
-    [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => h('option', { value: v, selected: (localStorage.getItem('davit.theme') || 'system') === v }, t)));
-  const sort = h('select', { class: 'input', onchange: () => saveSettings({ sort: sort.value }) },
-    [['given', 'First name'], ['family', 'Last name']].map(([v, t]) => h('option', { value: v, selected: setting('sort', 'given') === v }, t)));
   const cur = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
   const next = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minLength: 10 });
   const again = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
@@ -69,7 +76,6 @@ async function account(redraw) {
           h('span', { class: 'grow' }), button('Change', () => pickMe(redraw), { kind: 'text' }), button('Remove', async () => { await setMe(null); redraw(); }, { kind: 'text danger' }))
         : h('div', { class: 'card-foot start' }, button('Choose a contact', () => pickMe(redraw), { icon: 'user' })),
       h('p', { class: 'hint' }, 'Mark the contact that is you, and its photo becomes your picture here. To change the picture, change that contact\'s photo. Only the link is stored: the contact is not changed, and your user name, display name and password stay exactly as they are.')),
-    card('Appearance', field('Theme', theme, 'Remembered on this device.'), field('Sort contacts by', sort)),
     card('Password',
       h('p', { class: 'hint' }, 'This password is for signing in here. Phones and other sync clients use their own sync passwords, which this does not change.'),
       h('form', { onsubmit: async (ev) => {
@@ -488,7 +494,9 @@ const THEMES = [
   ['plum', 'Plum', '#7b3fa0', '#efe3f6'], ['sunset', 'Sunset', '#c2410c', '#fde8dc'], ['rose', 'Rose', '#be185d', '#fce7f0'], ['slate', 'Slate', '#475569', '#e2e8f0'],
 ];
 
-async function calendar(redraw) {
+async function appearance(redraw) {
+  const theme = h('select', { class: 'input', onchange: () => { localStorage.setItem('davit.theme', theme.value); window.dispatchEvent(new Event('davit:theme')); } },
+    [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => h('option', { value: v, selected: (localStorage.getItem('davit.theme') || 'system') === v }, t)));
   const current = setting('accent', 'teal');
   const themes = h('div', { class: 'theme-picks', role: 'radiogroup', 'aria-label': 'Colour theme' }, THEMES.map(([key, label, strong, soft]) => {
     const pick = h('button', {
@@ -501,6 +509,21 @@ async function calendar(redraw) {
     c.style.background = strong;
     return pick;
   }));
+  return [
+    card('Colour theme',
+      h('p', { class: 'hint' }, 'The accent colour of all of Davit, contacts and calendar, in light and dark mode. It follows your account, so every browser shows the same.'),
+      themes),
+    card('Light or dark', field('Mode', theme, 'Remembered on this device.')),
+  ];
+}
+
+async function contacts() {
+  const sort = h('select', { class: 'input', onchange: () => saveSettings({ sort: sort.value }) },
+    [['given', 'First name'], ['family', 'Last name']].map(([v, t]) => h('option', { value: v, selected: setting('sort', 'given') === v }, t)));
+  return [card('Contact list', field('Sort contacts by', sort))];
+}
+
+async function calendar() {
   const select = (key, fallback, options, label, hint) => {
     const el = h('select', { class: 'input', onchange: () => saveSettings({ [key]: Number(el.value) }) },
       options.map(([v, t]) => h('option', { value: v, selected: Number(setting(key, fallback)) === v }, t)));
@@ -508,9 +531,6 @@ async function calendar(redraw) {
   };
   const pictures = h('input', { type: 'checkbox', checked: setting('pictures', true) !== false, onchange: () => saveSettings({ pictures: pictures.checked }) });
   return [
-    card('Colour theme',
-      h('p', { class: 'hint' }, 'The accent colour of all of Davit, in light and dark mode. It follows your account, so every browser shows the same.'),
-      themes),
     card('Calendar',
       select('weekStart', 0, [[0, 'Sunday'], [1, 'Monday'], [6, 'Saturday']], 'Week starts on'),
       select('eventLength', 60, [[15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours']], 'Length of a new event'),
@@ -518,4 +538,6 @@ async function calendar(redraw) {
       h('label', { class: 'check' }, pictures, h('span', {}, 'Pictures on event cards (birthdays, flights, trips…)'))),
   ];
 }
+
+const PAGES = { account, appearance, security, sync, contacts, books, calendar, people, backups, server };
 

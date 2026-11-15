@@ -184,8 +184,9 @@ const bg = await p.evaluate(() => getComputedStyle([...document.querySelectorAll
 check("and is drawn in it", bg === "rgb(153, 50, 204)", bg);
 
 // ---- a colour theme for the whole of Davit
-await p.goto(`${BASE}/#/settings/calendar`);
+await p.goto(`${BASE}/#/settings/appearance`);
 await p.waitForSelector(".theme-pick");
+check("settings are grouped", (await text(".settings-nav")).includes("General") && (await text(".settings-nav")).includes("Calendar") && (await text(".settings-nav")).includes("Administration"));
 await clickText(".theme-pick", "Ocean");
 await sleep(500);
 const accent = await p.evaluate(() => [document.documentElement.dataset.accent, getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()]);
@@ -198,7 +199,7 @@ await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
 await p.waitForSelector(".tg-ev");
 await sleep(300);
 await shot("calendar-ocean");
-await p.goto(`${BASE}/#/settings/calendar`);
+await p.goto(`${BASE}/#/settings/appearance`);
 await p.waitForSelector(".theme-pick");
 await clickText(".theme-pick", "Teal");
 

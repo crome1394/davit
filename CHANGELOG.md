@@ -93,6 +93,9 @@ All notable changes to Davit. The format follows
 
 ### Changed
 
+- Settings are grouped in a list down the side: General (shared), Contacts,
+  Calendar and Administration. The colour theme moved to Appearance.
+
 - A new icon: a "D" with calendar rings, now that Davit keeps calendars too.
 
 - `AGENTS.md` is organised around data integrity, security and code

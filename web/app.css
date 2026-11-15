@@ -602,7 +602,22 @@ body:not(.app-calendar) .app-link.contacts, .app-calendar .app-link.calendar { b
 body:not(.app-calendar) .app-link.contacts .icon, .app-calendar .app-link.calendar .icon { color: var(--accent); }
 .app-calendar .search { visibility: hidden; }
 
-/* ---- colour themes (Settings → Calendar); teal is the default above */
+/* ---- settings */
+
+.main.settings-page > * { max-width: 1080px; }
+.settings-wrap { display: flex; gap: 28px; align-items: flex-start; }
+.settings-nav { flex: none; width: 210px; position: sticky; top: 56px; display: grid; gap: 2px; }
+.settings-group { margin: 14px 0 4px 12px; color: var(--muted); font-size: .74rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.settings-group:first-child { margin-top: 4px; }
+.settings-link { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border-radius: 999px; color: var(--text); font-weight: 500; }
+.settings-link .icon { color: var(--muted); }
+.settings-link:hover { background: var(--hover); text-decoration: none; }
+.settings-link.active { background: var(--selected); font-weight: 650; }
+.settings-link.active .icon { color: var(--accent); }
+.settings-main { flex: 1 1 auto; min-width: 0; }
+.settings-title { margin: 6px 0 14px; font-size: 1.15rem; }
+
+/* ---- colour themes (Settings → Appearance); teal is the default above */
 
 :root[data-accent="ocean"] { --bg: #f5f7fb; --surface-2: #edf1f7; --hover: #e7ecf4; --selected: #cfe0f7; --line: #dde3ec; --accent: #1a6fd1; --accent-strong: #1559a8; --accent-soft: #dce9fb; --on-accent: #ffffff; }
 :root[data-accent="forest"] { --bg: #f6f8f4; --surface-2: #edf2ea; --hover: #e7ede3; --selected: #d1e8d2; --line: #dce3d8; --accent: #2e7d32; --accent-strong: #1f5f23; --accent-soft: #dcefdc; --on-accent: #ffffff; }
@@ -916,6 +931,10 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
   .codes { columns: 1; }
   #toasts { left: 10px; right: 10px; bottom: 10px; }
   .list-head, .selbar, .detail-head.sticky { top: -4px; }
+  .settings-wrap { flex-direction: column; gap: 8px; }
+  .settings-nav { position: static; width: 100%; display: flex; overflow-x: auto; gap: 4px; padding-bottom: 6px; }
+  .settings-group { display: none; }
+  .settings-link { flex: none; height: 34px; padding: 0 12px; background: var(--surface-2); }
   .cal-head { padding: 8px 10px; gap: 2px; }
   .cal-head h1 { font-size: 1.05rem; margin-left: 4px; }
   .cal-head .icon-btn[title="Refresh"] { display: none; }
