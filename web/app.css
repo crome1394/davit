@@ -741,6 +741,10 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
   background-image: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 48px);
 }
 .tg-col.today { background-color: color-mix(in srgb, var(--accent-soft) 30%, transparent); }
+/* Outside working hours: a grey wash over the hour lines, under events. */
+.off-hours { position: absolute; left: 0; right: 0; background: color-mix(in srgb, var(--text) 6%, transparent); pointer-events: none; }
+.hours-row { display: flex; align-items: center; gap: 10px; }
+.hours-row .input { width: auto; }
 .tg-ev {
   position: absolute; display: flex; flex-direction: column; gap: 1px; overflow: hidden;
   padding: 2px 6px; border: 1px solid var(--surface); border-radius: 6px; text-align: left; font-size: .78rem; line-height: 1.25; cursor: pointer;

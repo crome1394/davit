@@ -104,8 +104,10 @@ press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
 - **Colours:** an event takes its calendar's colour unless you pick its own
   with the round button beside the calendar in the editor. Phones show the
   event's colour too.
-- **Settings → Calendar:** the day the week starts on, the length and
-  notification of a new event, and whether event cards show pictures.
+- **Settings → Calendar:** the day the week starts on, the length of a new
+  event, whether event cards show pictures, and your **working hours**:
+  the hours and weekdays outside them are shaded in the day and week views
+  (events can still go anywhere).
 - **Subscribed calendars:** the **+** beside **Other calendars** takes the
   address of any calendar published on the web (`.ics` or `webcal://`):
   for a Google calendar, its settings → Integrate calendar → Secret address

@@ -31,6 +31,14 @@ export const prefs = {
   length: () => Number(setting('eventLength', 60)),
   reminder: () => Number(setting('reminder', 10)),
   allDayReminder: () => Number(setting('allDayReminder', -1)),
+  // Working hours as minutes after midnight, and the working weekdays.
+  work: () => {
+    if (setting('workHours', true) === false) return null;
+    const mins = (t, fallback) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : fallback; };
+    const start = mins(setting('workStart', '09:00'), 540);
+    const end = mins(setting('workEnd', '17:00'), 1020);
+    return end > start ? { start, end, days: setting('workDays', [1, 2, 3, 4, 5]) } : null;
+  },
   pictures: () => setting('pictures', true) !== false,
 };
 const startOfWeek = (d) => addDays(parseDay(ymd(d)), -((d.getDay() - prefs.weekStart() + 7) % 7));
@@ -412,6 +420,19 @@ function timeGrid(days) {
   cols.forEach((d) => {
     const col = h('div', { class: `tg-col${ymd(d) === today ? ' today' : ''}`, 'data-day': ymd(d) });
     selectable(col, d);
+    // Outside working hours: shaded, but clicks pass through, so an event
+    // can be made there as anywhere.
+    const work = prefs.work();
+    if (work) {
+      const off = (from, to) => {
+        const band = h('div', { class: 'off-hours', 'aria-hidden': 'true' });
+        band.style.top = `${(from * HOUR) / 60}px`;
+        band.style.height = `${((to - from) * HOUR) / 60}px`;
+        return band;
+      };
+      if (!work.days.includes(d.getDay())) add(col, off(0, 1440));
+      else add(col, off(0, work.start), off(work.end, 1440));
+    }
     const dayStart = d, dayEnd = addDays(d, 1);
     const todays = cal.items.filter((it) => !it.allDay && it.e - it.s < 86400000 && it.s < dayEnd && (it.e > dayStart || (it.e.getTime() === it.s.getTime() && it.s >= dayStart)));
     for (const { it, left, width } of columns(todays, dayStart)) {

@@ -270,6 +270,14 @@ await p.type(".guest-add input", "grace@example.com");
 await p.keyboard.press("Enter");
 await sleep(200);
 check("a guest from the contacts is named", (await text(".guest-list")).includes("Grace Hopper"));
+await p.type(".guest-add input", "ada@example.com");
+await clickText(".guest-add .btn", "Add");
+check("adding your own address says why it is not added", (await text("#toasts")).includes("your own address") && !(await text(".guest-list")).includes("ada@example.com"));
+await p.type(".guest-add input", "grace@example.com");
+await clickText(".guest-add .btn", "Add");
+check("adding someone twice says so", (await text("#toasts")).includes("invited already"));
+await clickText(".guest-add .btn", "Add");
+check("Add with nothing typed says what to do", (await text("#toasts")).includes("Type a guest"));
 check("without mail settings the editor says where to set them", (await text(".guests")).includes("Settings → Invitations"));
 await shot("calendar-guests");
 await p.click(".detail-head .btn.primary");
@@ -311,6 +319,29 @@ await p.reload({ waitUntil: "load" });
 await p.waitForSelector(".tg-col");
 await p.waitForFunction(() => document.querySelector("#toasts")!.textContent!.includes("Call the dentist"), { timeout: 150000 });
 check("a reminder appears when it is due", (await text("#toasts")).includes("Call the dentist"));
+
+// ---- working hours shade the rest of the day
+await p.goto(`${BASE}/#/settings/calendar`);
+await p.waitForSelector(".hours-row input");
+await p.evaluate(() => {
+  const [from, to] = document.querySelectorAll(".hours-row input") as NodeListOf<HTMLInputElement>;
+  from.value = "08:30"; from.dispatchEvent(new Event("change"));
+  to.value = "16:00"; to.dispatchEvent(new Event("change"));
+});
+await sleep(500);
+await shot("calendar-work-settings");
+await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
+await p.waitForSelector(".tg-ev");
+const bands = await p.evaluate(() => [...document.querySelectorAll(".tg-col")].map((c) => [...c.querySelectorAll(".off-hours")].map((b) => `${(b as HTMLElement).style.top}+${(b as HTMLElement).style.height}`).join(" ")));
+check("weekends are shaded all day, weekdays outside 8:30–16:00", bands[0] === "0px+1152px" && bands[1] === "0px+408px 768px+384px" && bands[6] === "0px+1152px", JSON.stringify(bands));
+await shot("calendar-work-hours");
+// Still possible to make an event in the evening.
+await p.evaluate(() => { document.querySelector(".tg-scroll")!.scrollTop = 17 * 48; });
+const evening = (await (await p.$$(".tg-col"))[2].boundingBox())!;
+await p.mouse.click(evening.x + evening.width / 2, evening.y + 19 * 48 + 10);
+await p.waitForSelector(".popover .quick");
+check("an event can still be made outside working hours", (await text(".popover")).includes("7:00pm"));
+await p.keyboard.press("Escape");
 
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });

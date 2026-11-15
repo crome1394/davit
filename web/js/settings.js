@@ -532,11 +532,37 @@ async function calendar() {
     return field(label, el, hint);
   };
   const pictures = h('input', { type: 'checkbox', checked: setting('pictures', true) !== false, onchange: () => saveSettings({ pictures: pictures.checked }) });
+  // Working hours: shaded outside them in the day and week views. Events
+  // can still be put anywhere.
+  const shade = h('input', { type: 'checkbox', checked: setting('workHours', true) !== false });
+  const from = h('input', { class: 'input', type: 'time', step: 900, value: setting('workStart', '09:00') });
+  const to = h('input', { class: 'input', type: 'time', step: 900, value: setting('workEnd', '17:00') });
+  const days = setting('workDays', [1, 2, 3, 4, 5]);
+  const dayBoxes = h('div', { class: 'day-toggles' }, [0, 1, 2, 3, 4, 5, 6].map((n) => h('button', {
+    type: 'button', class: 'day-toggle', 'aria-pressed': String(days.includes(n)), title: new Date(2026, 1, 1 + n).toLocaleDateString(undefined, { weekday: 'long' }),
+    onclick: (ev) => { ev.currentTarget.setAttribute('aria-pressed', String(ev.currentTarget.getAttribute('aria-pressed') !== 'true')); saveHours(); },
+  }, new Date(2026, 1, 1 + n).toLocaleDateString(undefined, { weekday: 'narrow' }))));
+  const hoursRow = h('div', { class: 'hours-row' }, from, h('span', {}, 'to'), to);
+  const note = h('p', { class: 'form-error', hidden: true });
+  const saveHours = () => {
+    note.hidden = true;
+    if (from.value && to.value && from.value >= to.value) { note.textContent = 'The working day must end after it starts.'; note.hidden = false; return; }
+    const chosen = [...dayBoxes.querySelectorAll('.day-toggle')].map((b, n) => (b.getAttribute('aria-pressed') === 'true' ? n : -1)).filter((n) => n >= 0);
+    saveSettings({ workHours: shade.checked, workStart: from.value || '09:00', workEnd: to.value || '17:00', workDays: chosen });
+    hoursRow.hidden = !shade.checked;
+    dayBoxes.hidden = !shade.checked;
+  };
+  for (const el of [shade, from, to]) el.onchange = saveHours;
+  hoursRow.hidden = dayBoxes.hidden = !shade.checked;
   return [
     card('Calendar',
       select('weekStart', 0, [[0, 'Sunday'], [1, 'Monday'], [6, 'Saturday']], 'Week starts on'),
       select('eventLength', 60, [[15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours']], 'Length of a new event'),
       h('label', { class: 'check' }, pictures, h('span', {}, 'Pictures on event cards (birthdays, flights, trips…)'))),
+    card('Working hours',
+      h('p', { class: 'hint' }, 'Hours outside them are shaded in the day and week views, so the working day stands out. You can still put events at any time.'),
+      h('label', { class: 'check' }, shade, h('span', {}, 'Shade the hours outside my working hours')),
+      hoursRow, dayBoxes, note),
   ];
 }
 

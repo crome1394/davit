@@ -26,6 +26,9 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Working hours** (Settings → Calendar): hours and weekdays outside them
+  are shaded in the day and week views; events can still be placed there.
+
 - **Notifications**: while Davit is open in a browser tab, event reminders
   (and, if wanted, birthdays and anniversaries at a set time) appear as
   system notifications, with an optional soft chime; without the browser's
@@ -144,6 +147,9 @@ All notable changes to Davit. The format follows
   contact group method to choose (per-contact categories) and why.
 
 ### Fixed
+
+- Adding a guest who could not be added (your own address, someone already
+  invited, something that is not an address) did nothing; it now says why.
 
 - A dialog's button stayed disabled after its action failed.
 

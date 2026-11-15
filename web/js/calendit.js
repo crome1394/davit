@@ -204,16 +204,24 @@ export async function showEventEditor(main, route) {
       h('span', { class: 'sub' }, g.status && g.status !== 'needs-action' ? label : ''),
       organising ? iconButton('x', `Remove ${g.email}`, () => { guests.splice(i, 1); drawGuests(); }) : null);
   }), v.organizer && !organising ? h('p', { class: 'hint' }, `Organised by ${v.organizer}.`) : null);
+  // Every address typed is added or the reason it is not is shown;
+  // nothing is dropped without a word.
   const addGuest = () => {
-    for (const raw of guestIn.value.split(/[,;\s]+/)) {
-      const email = raw.trim().toLowerCase();
-      if (!email) continue;
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast(`${email} is not an email address.`, { error: true }); continue; }
-      if (guests.some((g) => g.email.toLowerCase() === email) || email === myAddress || mine.includes(email)) continue;
-      const contact = app.contacts.find((c) => c.emails.some((e) => e.toLowerCase() === email));
-      guests.push({ email, name: contact ? contact.name : '', status: 'needs-action' });
+    const typed = guestIn.value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    if (!typed.length) { toast('Type a guest\'s email address first.'); guestIn.focus(); return; }
+    const refused = [];
+    for (const email of typed) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) refused.push(`${email} is not an email address.`);
+      else if (email === myAddress || mine.includes(email)) refused.push(`${email} is your own address: you organise the event, so you are part of it already.`);
+      else if (guests.some((g) => g.email.toLowerCase() === email)) refused.push(`${email} is invited already.`);
+      else {
+        const contact = app.contacts.find((c) => c.emails.some((e) => e.toLowerCase() === email));
+        guests.push({ email, name: contact ? contact.name : '', status: 'needs-action' });
+      }
     }
-    guestIn.value = '';
+    if (refused.length) toast(refused.join(' '), { error: true, ms: 9000 });
+    // What could not be added stays in the box, to be corrected.
+    guestIn.value = typed.filter((e) => refused.some((r) => r.startsWith(`${e} is not`))).join(', ');
     drawGuests();
   };
   guestIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ',') { ev.preventDefault(); addGuest(); } });
