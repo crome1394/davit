@@ -26,6 +26,10 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Time format** (Settings → Appearance): 12-hour, 24-hour, or as the
+  device does. Davit's own time field replaces the browser's (which follows
+  the browser's language only): type a time in either form or pick one.
+
 - **Working hours** (Settings → Calendar): hours and weekdays outside them
   are shaded in the day and week views; events can still be placed there.
 

@@ -1,7 +1,7 @@
 // Settings: account, phone sync, security, backups, address books.
 
 import { api, get, post, put, del } from './api.js';
-import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
+import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download, timeField } from './dom.js';
 import { state, go, loadSession, loadContacts, changed, saveSettings, setting, meContact, setMe, sorted } from './app.js';
 import { cal, loadCalendars, subscribeDialog, subSettings, refreshSub, unsubscribe } from './calendar.js';
 import { notifyPrefs, notifyState, askPermission, show, chime } from './notify.js';
@@ -511,11 +511,16 @@ async function appearance(redraw) {
     c.style.background = strong;
     return pick;
   }));
+  const sample = (h12) => (h12 ? '2:30pm' : '14:30');
+  const clock = h('select', { class: 'input', onchange: async () => { await saveSettings({ clock: clock.value }); redraw(); } },
+    [['auto', `Match my device (${sample(['h11', 'h12'].includes(new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle))})`], ['12', '12-hour (2:30pm)'], ['24', '24-hour (14:30)']]
+      .map(([v, t]) => h('option', { value: v, selected: setting('clock', 'auto') === v }, t)));
   return [
     card('Colour theme',
       h('p', { class: 'hint' }, 'The accent colour of all of Davit, contacts and calendar, in light and dark mode. It follows your account, so every browser shows the same.'),
       themes),
     card('Light or dark', field('Mode', theme, 'Remembered on this device.')),
+    card('Time format', field('Show times as', clock, 'In the calendar, the event editor, notifications and lists. It follows your account.')),
   ];
 }
 
@@ -535,8 +540,8 @@ async function calendar() {
   // Working hours: shaded outside them in the day and week views. Events
   // can still be put anywhere.
   const shade = h('input', { type: 'checkbox', checked: setting('workHours', true) !== false });
-  const from = h('input', { class: 'input', type: 'time', step: 900, value: setting('workStart', '09:00') });
-  const to = h('input', { class: 'input', type: 'time', step: 900, value: setting('workEnd', '17:00') });
+  const from = timeField(setting('workStart', '09:00'), { label: 'Working day starts' });
+  const to = timeField(setting('workEnd', '17:00'), { label: 'Working day ends' });
   const days = setting('workDays', [1, 2, 3, 4, 5]);
   const dayBoxes = h('div', { class: 'day-toggles' }, [0, 1, 2, 3, 4, 5, 6].map((n) => h('button', {
     type: 'button', class: 'day-toggle', 'aria-pressed': String(days.includes(n)), title: new Date(2026, 1, 1 + n).toLocaleDateString(undefined, { weekday: 'long' }),
@@ -698,7 +703,7 @@ async function notifications(redraw) {
     return field(label, el, hint);
   };
   const bdays = h('input', { type: 'checkbox', checked: notifyPrefs.birthdays(), onchange: () => saveSettings({ birthdayReminders: bdays.checked }) });
-  const bdayTime = h('input', { class: 'input', type: 'time', value: notifyPrefs.birthdayTime(), onchange: () => saveSettings({ birthdayTime: bdayTime.value || '09:00' }) });
+  const bdayTime = timeField(notifyPrefs.birthdayTime(), { label: 'Birthday reminder time', onchange: () => saveSettings({ birthdayTime: bdayTime.value || '09:00' }) });
   const permission = {
     granted: h('p', { class: 'hint ok-line' }, 'This browser shows Davit\'s notifications.'),
     denied: h('p', { class: 'form-error' }, 'This browser blocks Davit\'s notifications. Allow them in the site settings (the lock or icon beside the address), then reload. Until then reminders appear inside the page.'),

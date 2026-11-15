@@ -3,7 +3,7 @@
 
 import { get, post, put } from './api.js';
 import { state as app, loadContacts } from './app.js';
-import { h, add, clear, icon, iconButton, button, menu, closeMenu, toast, showError, confirmDialog, dialog } from './dom.js';
+import { h, add, clear, icon, iconButton, button, menu, closeMenu, toast, showError, confirmDialog, dialog, timeField } from './dom.js';
 import { go } from './app.js';
 import { TZ, cal, loadCalendars, colorOf, askScope, describeRepeat, calendarHome, parseDay, parseLocal, fmtLocal, ymd, addDays, reminderText, EVENT_COLORS, hexOf, prefs, defaultReminders } from './calendar.js';
 import { themeOf, scene } from './themes.js';
@@ -80,8 +80,8 @@ export async function showEventEditor(main, route) {
   const titleIn = h('input', { class: 'input ev-title', value: v.title, placeholder: 'Add title', 'aria-label': 'Title' });
   const allDay = h('input', { type: 'checkbox', checked: v.allDay });
   const sDate = h('input', { type: 'date', class: 'input', value: v.start.slice(0, 10), 'aria-label': 'Start date' });
-  const sTime = h('input', { type: 'time', class: 'input', step: 300, value: v.allDay ? '09:00' : v.start.slice(11, 16), 'aria-label': 'Start time' });
-  const eTime = h('input', { type: 'time', class: 'input', step: 300, value: v.allDay ? '10:00' : v.end.slice(11, 16), 'aria-label': 'End time' });
+  const sTime = timeField(v.allDay ? '09:00' : v.start.slice(11, 16), { label: 'Start time' });
+  const eTime = timeField(v.allDay ? '10:00' : v.end.slice(11, 16), { label: 'End time' });
   const eDate = h('input', { type: 'date', class: 'input', value: v.end.slice(0, 10), 'aria-label': 'End date' });
   const zone = h('select', { class: 'input zone', 'aria-label': 'Time zone' });
   const zoneList = zones();

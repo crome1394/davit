@@ -7,7 +7,7 @@
 // browser's permission is too); the rest follows the account.
 
 import { get } from './api.js';
-import { toast } from './dom.js';
+import { toast, clockText } from './dom.js';
 import { setting, go } from './app.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -88,7 +88,7 @@ export function show(title, body, onclick, key) {
   if (!document.hidden) toast(`${title}${body ? ` · ${body}` : ''}`, { ms: 20000, action: onclick ? { label: 'Open', run: onclick } : null });
 }
 
-const timeText = (d) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const timeText = (d) => clockText(d.getHours(), d.getMinutes());
 
 let items = [];
 let loaded = 0;

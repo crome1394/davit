@@ -7,7 +7,7 @@
 // a time, "2026-03-14" for a day.
 
 import { api, get, post, put, del } from './api.js';
-import { h, add, clear, icon, iconButton, button, menu, closeMenu, dialog, toast, showError, confirmDialog } from './dom.js';
+import { h, add, clear, icon, iconButton, button, menu, closeMenu, dialog, toast, showError, confirmDialog, clockText } from './dom.js';
 import { go, setting } from './app.js';
 import { themeOf, THEME_ICON, scene, celebrate } from './themes.js';
 
@@ -43,13 +43,9 @@ export const prefs = {
 };
 const startOfWeek = (d) => addDays(parseDay(ymd(d)), -((d.getDay() - prefs.weekStart() + 7) % 7));
 
-const H12 = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle !== 'h23';
+// Follows Settings → Appearance → Time format.
 export function timeLabel(d, { short = false } = {}) {
-  const hrs = d.getHours(), min = d.getMinutes();
-  if (!H12) return `${pad(hrs)}:${pad(min)}`;
-  const suffix = hrs < 12 ? 'am' : 'pm';
-  const hr = hrs % 12 || 12;
-  return min || !short ? `${hr}:${pad(min)}${suffix}`.replace(':00', short ? '' : ':00') : `${hr}${suffix}`;
+  return clockText(d.getHours(), d.getMinutes(), { short });
 }
 const dayName = (d, style = 'short') => d.toLocaleDateString(undefined, { weekday: style });
 const monthTitle = (d) => d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });

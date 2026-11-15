@@ -744,6 +744,12 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 /* Outside working hours: a grey wash over the hour lines, under events. */
 .off-hours { position: absolute; left: 0; right: 0; background: color-mix(in srgb, var(--text) 6%, transparent); pointer-events: none; }
 .hours-row { display: flex; align-items: center; gap: 10px; }
+.time-wrap { position: relative; display: inline-block; }
+.time-field { width: 120px !important; }
+.time-list { position: absolute; top: 100%; left: 0; z-index: 40; width: 140px; max-height: 240px; overflow-y: auto; margin-top: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); display: grid; }
+.time-opt { padding: 6px 10px; border: 0; border-radius: 6px; background: none; text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+.time-opt:hover, .time-opt.on { background: var(--hover); }
+.time-opt.on { font-weight: 650; }
 .hours-row .input { width: auto; }
 .tg-ev {
   position: absolute; display: flex; flex-direction: column; gap: 1px; overflow: hidden;

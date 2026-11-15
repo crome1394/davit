@@ -331,13 +331,15 @@ check("a reminder appears when it is due", (await text("#toasts")).includes("Cal
 
 // ---- working hours shade the rest of the day
 await p.goto(`${BASE}/#/settings/calendar`);
-await p.waitForSelector(".hours-row input");
-await p.evaluate(() => {
-  const [from, to] = document.querySelectorAll(".hours-row input") as NodeListOf<HTMLInputElement>;
-  from.value = "08:30"; from.dispatchEvent(new Event("change"));
-  to.value = "16:00"; to.dispatchEvent(new Event("change"));
-});
-await sleep(500);
+await p.waitForSelector(".hours-row .time-field");
+const [fromField, toField] = await p.$$(".hours-row .time-field");
+await fromField.click({ clickCount: 3 });
+await fromField.type("8:30am");
+await p.keyboard.press("Enter");
+await toField.click({ clickCount: 3 });
+await toField.type("4pm");
+await p.keyboard.press("Enter");
+await sleep(600);
 await shot("calendar-work-settings");
 await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
 await p.waitForSelector(".tg-ev");
@@ -351,6 +353,39 @@ await p.mouse.click(evening.x + evening.width / 2, evening.y + 19 * 48 + 10);
 await p.waitForSelector(".popover .quick");
 check("an event can still be made outside working hours", (await text(".popover")).includes("7:00pm"));
 await p.keyboard.press("Escape");
+
+// ---- 24-hour clock
+await p.goto(`${BASE}/#/settings/appearance`);
+await p.waitForSelector(".settings-body select");
+await p.evaluate(() => {
+  const sel = [...document.querySelectorAll(".settings-body select")].find((s) => s.textContent!.includes("24-hour")) as HTMLSelectElement;
+  sel.value = "24"; sel.dispatchEvent(new Event("change"));
+});
+await sleep(600);
+await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
+await p.waitForSelector(".tg-ev");
+check("24-hour times in the grid", (await text(".hours")).includes("13:00") && !(await text(".hours")).includes("pm") && (await text(".tgrid")).includes("08:00 – 10:45"), await text(".hours"));
+await p.goto(`${BASE}/#/calendar/new`);
+await p.waitForSelector(".time-field");
+const startField = (await p.$$(".time-field"))[0];
+await startField.click({ clickCount: 3 });
+await p.waitForSelector(".time-list:not([hidden]) .time-opt");
+check("the time list follows the setting", (await text(".time-list:not([hidden])")).includes("13:30"));
+await startField.type("3:15pm");
+await p.keyboard.press("Enter");
+await sleep(200);
+check("a time typed in 12-hour form is understood", (await p.$eval(".time-field", (i) => (i as HTMLInputElement).value)) === "15:15" && (await p.$$eval(".time-field", (f) => (f[1] as HTMLInputElement).value)) === "16:15");
+await shot("calendar-24h-editor");
+await p.click('.detail-head .icon-btn[title="Cancel"]');
+await sleep(300);
+if (await has("dialog[open]")) await clickText("dialog[open] .btn", "Discard");
+await p.goto(`${BASE}/#/settings/appearance`);
+await p.waitForSelector(".settings-body select");
+await p.evaluate(() => {
+  const sel = [...document.querySelectorAll(".settings-body select")].find((s) => s.textContent!.includes("24-hour")) as HTMLSelectElement;
+  sel.value = "12"; sel.dispatchEvent(new Event("change"));
+});
+await sleep(600);
 
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });

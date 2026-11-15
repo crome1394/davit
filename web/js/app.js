@@ -1,7 +1,7 @@
 // Shared state and the actions several views use.
 
 import { get, post, put } from './api.js';
-import { h, add, menu, toast, showError, promptDialog, confirmDialog, download, icon } from './dom.js';
+import { h, add, menu, toast, showError, promptDialog, confirmDialog, download, icon, setClock } from './dom.js';
 
 export const state = {
   session: null,
@@ -80,6 +80,7 @@ export async function loadContacts({ quiet = false } = {}) {
 
 // The colour theme follows the account, so it is the same in every browser.
 export function applyAccent() {
+  setClock(setting('clock', 'auto'));
   const accent = setting('accent', 'teal');
   if (accent === 'teal') delete document.documentElement.dataset.accent;
   else document.documentElement.dataset.accent = accent;

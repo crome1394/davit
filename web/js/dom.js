@@ -256,11 +256,85 @@ export function avatar(c, size = '') {
   return el;
 }
 
+// ---- the clock: 12 or 24 hours, from Settings → Appearance
+
+let clock = 'auto';
+export function setClock(value) { clock = value === '12' || value === '24' ? value : 'auto'; }
+
+export function uses12() {
+  if (clock !== 'auto') return clock === '12';
+  return ['h11', 'h12'].includes(new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle);
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** A time of day as the person reads it: "14:30", or "2:30pm" ("2pm" when short). */
+export function clockText(hours, minutes, { short = false } = {}) {
+  if (!uses12()) return `${pad2(hours)}:${pad2(minutes)}`;
+  const suffix = hours < 12 ? 'am' : 'pm';
+  const h12 = hours % 12 || 12;
+  return short && !minutes ? `${h12}${suffix}` : `${h12}:${pad2(minutes)}${suffix}`;
+}
+
+/** What someone typed as a time ("2:30pm", "14:30", "9", "930a") as "HH:MM", or null. */
+export function parseClock(text) {
+  const m = /^\s*(\d{1,2})(?:[:.h]?(\d{2}))?\s*(a|am|p|pm)?\.?\s*$/i.exec(text || '');
+  if (!m) return null;
+  let hours = Number(m[1]);
+  const minutes = Number(m[2] || 0);
+  const half = (m[3] || '').toLowerCase();
+  if (minutes > 59 || hours > 24 || (half && (hours < 1 || hours > 12))) return null;
+  if (half.startsWith('p') && hours < 12) hours += 12;
+  if (half.startsWith('a') && hours === 12) hours = 0;
+  if (hours === 24) hours = 0;
+  return `${pad2(hours)}:${pad2(minutes)}`;
+}
+
+/**
+ * A time field that follows the clock setting, as browsers' own do not:
+ * type a time, or pick one from the list. `field.value` is "HH:MM", and a
+ * "change" event fires when it changes.
+ */
+export function timeField(value, { label = 'Time', step = 15, onchange = null } = {}) {
+  let current = parseClock(value) || '09:00';
+  const input = h('input', { class: 'input time-field', type: 'text', 'aria-label': label, autocomplete: 'off', spellcheck: false, inputMode: 'text' });
+  const list = h('div', { class: 'time-list', role: 'listbox', hidden: true });
+  const wrap = h('div', { class: 'time-wrap' }, input, list);
+  const show = () => { const [hh, mm] = current.split(':').map(Number); input.value = clockText(hh, mm); };
+  const commit = (next) => {
+    const changed = next && next !== current;
+    if (next) current = next;
+    show();
+    if (changed) wrap.dispatchEvent(new Event('change'));
+  };
+  const draw = () => {
+    clear(list);
+    for (let m = 0; m < 1440; m += step) {
+      const v = `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+      add(list, h('button', { type: 'button', role: 'option', class: `time-opt${v === current ? ' on' : ''}`, 'aria-selected': String(v === current), onmousedown: (ev) => { ev.preventDefault(); list.hidden = true; commit(v); } }, clockText(Math.floor(m / 60), m % 60)));
+    }
+    const on = list.querySelector('.on') || list.children[Math.floor((9 * 60) / step)];
+    if (on) list.scrollTop = on.offsetTop - 60;
+  };
+  input.addEventListener('focus', () => { list.hidden = false; draw(); input.select(); });
+  input.addEventListener('blur', () => {
+    list.hidden = true;
+    const typed = parseClock(input.value);
+    if (!typed && input.value.trim()) toast(`"${input.value.trim()}" is not a time; it was left as it was.`, { error: true });
+    commit(typed);
+  });
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); } if (ev.key === 'Escape') { list.hidden = true; } });
+  Object.defineProperty(wrap, 'value', { get: () => current, set: (v) => { current = parseClock(v) || current; show(); } });
+  if (onchange) wrap.addEventListener('change', onchange);
+  show();
+  return wrap;
+}
+
 export function when(ts, { time = true } = {}) {
   if (!ts) return 'never';
   const d = new Date(ts * 1000);
   const opts = { year: 'numeric', month: 'short', day: 'numeric' };
-  if (time) Object.assign(opts, { hour: 'numeric', minute: '2-digit' });
+  if (time) Object.assign(opts, { hour: 'numeric', minute: '2-digit', hour12: uses12() });
   return d.toLocaleString(undefined, opts);
 }
 
