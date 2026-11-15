@@ -137,11 +137,13 @@ provider (Gmail, iCloud, Yahoo, Fastmail, Outlook.com, or **Other** with its
 SMTP and IMAP settings), and paste an **app password** made for Davit at your
 provider. **Send a test** checks both directions.
 
-- **Inviting:** add guests in the editor (suggestions come from your
-  contacts). When you save, Davit asks whether to email them; they get an
-  invitation their calendar shows with Yes, No and Maybe. Changing the
-  event sends an update; removing a guest or deleting the event sends a
-  cancellation.
+- **Inviting:** add guests in the editor by name or address; suggestions
+  come from your contacts as you type. You are listed first as the
+  organiser. Your own other addresses can be guests too, so the event shows
+  up in your other calendars; only the address invitations come from
+  cannot. When you save, Davit asks, as Google Calendar does: new guests
+  get an invitation, guests taken off a cancellation, and the others an
+  update only if the event itself changed. Deleting sends a cancellation.
 - **Answers:** with an incoming server set, Davit reads new messages every
   ten minutes (without marking them read) and records each guest's answer.
   The event's card shows who is going.

@@ -645,7 +645,7 @@ async function openCard(it, anchor) {
     v.description ? h('div', { class: 'card-row' }, icon('note'), h('p', { class: 'desc' }, v.description)) : null,
     v.guests && v.guests.length ? h('div', { class: 'card-row' }, icon('users'), h('div', { class: 'card-guests' },
       h('span', { class: 'sub' }, guestSummary(v.guests)),
-      v.organizer ? h('div', { class: 'card-guest' }, h('span', {}, v.organizer), h('span', { class: 'sub' }, ' · organiser')) : null,
+      v.organizer ? h('div', { class: 'card-guest s-accepted' }, h('span', {}, v.organizer), h('span', { class: 'sub' }, ' · organiser')) : null,
       v.guests.map((g) => h('div', { class: `card-guest s-${g.status}` }, h('span', {}, g.name || g.email), h('span', { class: 'sub' }, ` · ${GUEST_STATUS[g.status] || 'invited'}`))))) : null,
     it.rsvp ? h('div', { class: 'card-row card-answer' }, h('span', {}, 'Going?'), ANSWERS.map(([value, label]) => h('button', {
       type: 'button', class: `rsvp-btn${it.rsvp === value ? ' on' : ''}`, onclick: () => { closePopover(); answer(it, value); },
@@ -697,10 +697,11 @@ async function copyToMine(it) {
 const ANSWERS = [['accepted', 'Yes'], ['declined', 'No'], ['tentative', 'Maybe']];
 const GUEST_STATUS = { accepted: 'going', declined: 'not going', tentative: 'maybe', 'needs-action': 'invited' };
 
+// Everyone on the event: the organiser counts as going.
 function guestSummary(guests) {
   const n = (s) => guests.filter((g) => g.status === s).length;
-  const parts = [`${guests.length} guest${guests.length === 1 ? '' : 's'}`];
-  if (n('accepted')) parts.push(`${n('accepted')} yes`);
+  const parts = [`${guests.length + 1} people`];
+  parts.push(`${n('accepted') + 1} yes`);
   if (n('declined')) parts.push(`${n('declined')} no`);
   if (n('tentative')) parts.push(`${n('tentative')} maybe`);
   if (n('needs-action')) parts.push(`${n('needs-action')} waiting`);

@@ -855,7 +855,13 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .swatch-pick.on { border-color: var(--text); box-shadow: inset 0 0 0 3px var(--surface); }
 .trash-list { display: grid; gap: 4px; }
 .guests { flex: 1 1 auto; display: grid; gap: 8px; }
-.guest-add { display: flex; gap: 8px; }
+.guest-add { position: relative; display: flex; gap: 8px; }
+.guest-suggest { position: absolute; top: 100%; left: 0; right: 60px; z-index: 30; margin-top: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); display: grid; }
+.suggest-row { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; border: 0; border-radius: 8px; background: none; cursor: pointer; text-align: left; font: inherit; color: var(--text); }
+.suggest-row .sub { color: var(--muted); font-size: .85rem; }
+.suggest-row.on, .suggest-row:hover { background: var(--hover); }
+.guest.organizer .guest-ic { background: var(--accent-soft); color: var(--accent); }
+.guest-count { margin: 4px 0 0 6px; }
 .guest-add .input { flex: 1 1 auto; }
 .guest-list { display: grid; gap: 2px; }
 .guest { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 4px 0 6px; border-radius: 8px; }

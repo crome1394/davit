@@ -188,6 +188,28 @@ pub fn reply(object: &Component, me: &str) -> Option<String> {
     Some(out.to_text())
 }
 
+/// What guests would want to hear about if it changed: everything about the
+/// event except the guest list itself, time stamps and personal alarms.
+pub fn details(object: &Component) -> String {
+    let mut out = String::new();
+    for e in object.children.iter().filter(|c| is_event(c)) {
+        for p in &e.props {
+            if matches!(p.name.as_str(), "ATTENDEE" | "ORGANIZER" | "DTSTAMP" | "LAST-MODIFIED" | "SEQUENCE" | "COLOR") {
+                continue;
+            }
+            out.push_str(&p.name);
+            for x in &p.params {
+                out.push_str(&format!(";{}={}", x.name, x.values.join(",")));
+            }
+            out.push(':');
+            out.push_str(&p.value);
+            out.push('\n');
+        }
+        out.push_str("--\n");
+    }
+    out
+}
+
 /// The subject line and plain text of a message about `object`.
 pub fn describe(object: &Component, kind: &str, home: chrono_tz::Tz) -> (String, String) {
     let Some(main) = main_event(object) else {
@@ -511,6 +533,17 @@ mod tests {
                 && text.contains("Sam Lee <sam@example.com>"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_changed_guest_list_is_not_a_changed_event() {
+        let cal = with_guests();
+        let mut more = cal.clone();
+        more.children[0].props.push(attendee("lee@example.com", "Lee"));
+        assert_eq!(details(&cal), details(&more));
+        let mut moved = cal.clone();
+        moved.children[0].props.iter_mut().find(|p| p.name == "LOCATION").unwrap().set_value("Room 5");
+        assert_ne!(details(&cal), details(&moved));
     }
 
     #[test]

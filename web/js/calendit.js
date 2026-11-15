@@ -191,43 +191,99 @@ export async function showEventEditor(main, route) {
   const mine = mail.mine || [];
   const organising = !v.organizer || mine.includes(v.organizer) || !route.id;
   if (!app.loaded) { try { await loadContacts({ quiet: true }); } catch { /* no suggestions then */ } }
-  const known = h('datalist', { id: 'guest-suggestions' });
-  for (const c of app.contacts) for (const e of c.emails) add(known, h('option', { value: e }, c.name));
-  const guestIn = h('input', { class: 'input', type: 'email', placeholder: 'Add guests by email', list: 'guest-suggestions', 'aria-label': 'Add guest', autocomplete: 'off' });
+  // The address invitations go out from: it organises, so it is not a guest.
+  // Any other address, the account's own included, can be invited.
+  const organizerAddress = (v.organizer || myAddress || mine[0] || '').toLowerCase();
+  const people = app.contacts.flatMap((c) => c.emails.map((e) => ({ name: c.name, email: e.toLowerCase() })));
+  const guestIn = h('input', { class: 'input', type: 'text', placeholder: 'Add guests: a name or an email address', 'aria-label': 'Add guest', autocomplete: 'off', spellcheck: false });
+  const suggest = h('div', { class: 'guest-suggest', role: 'listbox', hidden: true });
+  let picks = [];
+  let pickAt = -1;
+  const drawSuggest = () => {
+    const q = guestIn.value.split(/[,;]/).pop().trim().toLowerCase();
+    picks = q ? people.filter((p) => (p.name.toLowerCase().includes(q) || p.email.includes(q)) && p.email !== organizerAddress && !guests.some((g) => g.email === p.email)).slice(0, 8) : [];
+    pickAt = picks.length ? 0 : -1;
+    add(clear(suggest), picks.map((p, n) => h('button', {
+      type: 'button', role: 'option', class: `suggest-row${n === pickAt ? ' on' : ''}`, 'aria-selected': String(n === pickAt),
+      onmousedown: (ev) => { ev.preventDefault(); choose(p); },
+    }, h('span', {}, p.name || p.email), p.name ? h('span', { class: 'sub' }, p.email) : null)));
+    suggest.hidden = !picks.length;
+  };
+  const choose = (p) => {
+    const parts = guestIn.value.split(/[,;]/);
+    parts[parts.length - 1] = p.email;
+    guestIn.value = parts.join(', ');
+    addGuest();
+    guestIn.focus();
+  };
+  guestIn.addEventListener('input', drawSuggest);
+  guestIn.addEventListener('blur', () => { setTimeout(() => { suggest.hidden = true; }, 150); });
   const guestList = h('div', { class: 'guest-list' });
   const STATUS = { accepted: ['check', 'Going'], declined: ['x', 'Not going'], tentative: ['clock', 'Maybe'], 'needs-action': ['mail', 'Invited'] };
-  const drawGuests = () => add(clear(guestList), guests.map((g, i) => {
+  const organizerRow = () => {
+    const contact = people.find((p) => p.email === organizerAddress);
+    const name = organising ? (mail.settings && mail.settings.name) || app.session.user.displayName || organizerAddress : (contact && contact.name) || organizerAddress;
+    return h('div', { class: 'guest s-accepted organizer' }, h('span', { class: 'guest-ic', title: 'Organiser' }, icon('user')),
+      h('span', { class: 'guest-name' }, name, organising ? ' (you)' : '', organizerAddress && name !== organizerAddress ? h('span', { class: 'sub' }, ` ${organizerAddress}`) : null),
+      h('span', { class: 'sub' }, 'Organiser'));
+  };
+  const drawGuests = () => add(clear(guestList), guests.length && organizerAddress ? organizerRow() : null, guests.map((g, i) => {
     const contact = app.contacts.find((c) => c.emails.some((e) => e.toLowerCase() === g.email.toLowerCase()));
     const [ic, label] = STATUS[g.status || 'needs-action'] || STATUS['needs-action'];
     return h('div', { class: `guest s-${g.status || 'needs-action'}` }, h('span', { class: 'guest-ic', title: label }, icon(ic)),
       h('span', { class: 'guest-name' }, g.name || (contact && contact.name) || g.email, (g.name || contact) ? h('span', { class: 'sub' }, ` ${g.email}`) : null),
       h('span', { class: 'sub' }, g.status && g.status !== 'needs-action' ? label : ''),
       organising ? iconButton('x', `Remove ${g.email}`, () => { guests.splice(i, 1); drawGuests(); }) : null);
-  }), v.organizer && !organising ? h('p', { class: 'hint' }, `Organised by ${v.organizer}.`) : null);
+  }), guests.length ? h('p', { class: 'hint guest-count' }, `${guests.length + 1} people: ${guests.filter((g) => g.status === 'accepted').length + 1} going, ${guests.filter((g) => g.status === 'declined').length} not, ${guests.filter((g) => g.status === 'tentative').length} maybe, ${guests.filter((g) => !g.status || g.status === 'needs-action').length} waiting`) : null);
   // Every address typed is added or the reason it is not is shown;
   // nothing is dropped without a word.
   const addGuest = () => {
-    const typed = guestIn.value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
-    if (!typed.length) { toast('Type a guest\'s email address first.'); guestIn.focus(); return; }
+    const typed = guestIn.value.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
+    if (!typed.length) { toast('Type a guest\'s name or email address first.'); guestIn.focus(); return; }
     const refused = [];
-    for (const email of typed) {
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) refused.push(`${email} is not an email address.`);
-      else if (email === myAddress || mine.includes(email)) refused.push(`${email} is your own address: you organise the event, so you are part of it already.`);
+    const keep = [];
+    for (const entry of typed) {
+      // A name: the contact of that name, if there is exactly one.
+      let email = entry.toLowerCase();
+      let name = '';
+      if (!email.includes('@')) {
+        const exact = people.filter((p) => p.name.toLowerCase() === email);
+        const found = exact.length ? exact : people.filter((p) => p.name.toLowerCase().includes(email));
+        const names = new Set(found.map((p) => p.name));
+        if (found.length === 1 || (names.size === 1 && found.length)) { email = found[0].email; name = found[0].name; } else {
+          refused.push(found.length ? `More than one contact matches "${entry}"; choose one from the list.` : `No contact is called "${entry}"; type their email address.`);
+          keep.push(entry);
+          continue;
+        }
+      }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { refused.push(`${entry} is not an email address.`); keep.push(entry); } else if (email === organizerAddress) refused.push(`${email} is the address the invitations come from: as the organiser you are on the event already. Invite another of your addresses to see it there too.`);
       else if (guests.some((g) => g.email.toLowerCase() === email)) refused.push(`${email} is invited already.`);
       else {
-        const contact = app.contacts.find((c) => c.emails.some((e) => e.toLowerCase() === email));
-        guests.push({ email, name: contact ? contact.name : '', status: 'needs-action' });
+        const contact = people.find((p) => p.email === email);
+        guests.push({ email, name: name || (contact ? contact.name : ''), status: 'needs-action' });
       }
     }
-    if (refused.length) toast(refused.join(' '), { error: true, ms: 9000 });
+    if (refused.length) toast(refused.join(' '), { error: true, ms: 10000 });
     // What could not be added stays in the box, to be corrected.
-    guestIn.value = typed.filter((e) => refused.some((r) => r.startsWith(`${e} is not`))).join(', ');
+    guestIn.value = keep.join(', ');
+    suggest.hidden = true;
     drawGuests();
   };
-  guestIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ',') { ev.preventDefault(); addGuest(); } });
-  guestIn.addEventListener('change', () => { if (guestIn.value.includes('@')) addGuest(); });
+  guestIn.addEventListener('keydown', (ev) => {
+    if (!suggest.hidden && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+      ev.preventDefault();
+      pickAt = (pickAt + (ev.key === 'ArrowDown' ? 1 : picks.length - 1)) % picks.length;
+      suggest.querySelectorAll('.suggest-row').forEach((r, n) => { r.classList.toggle('on', n === pickAt); r.setAttribute('aria-selected', String(n === pickAt)); });
+      return;
+    }
+    if (ev.key === 'Escape' && !suggest.hidden) { ev.stopPropagation(); suggest.hidden = true; return; }
+    if (ev.key === 'Enter' || ev.key === ',' || ev.key === ';') {
+      ev.preventDefault();
+      if (ev.key === 'Enter' && !suggest.hidden && picks[pickAt]) choose(picks[pickAt]); else addGuest();
+    }
+  });
   drawGuests();
-  const guestBox = h('div', { class: 'guests' }, organising ? h('div', { class: 'guest-add' }, guestIn, button('Add', addGuest, { kind: 'text' })) : null, known, guestList,
+  const guestBox = h('div', { class: 'guests' }, organising ? h('div', { class: 'guest-add' }, guestIn, suggest, button('Add', addGuest, { kind: 'text' })) : null, guestList,
     organising && !mail.configured ? h('p', { class: 'hint' }, 'To email invitations, set up your address under ', h('a', { href: '#/settings/invitations' }, 'Settings → Invitations'), '.') : null);
 
   const busy = h('select', { class: 'input', 'aria-label': 'Show as' }, h('option', { value: 'busy', selected: v.busy }, 'Busy'), h('option', { value: 'free', selected: !v.busy }, 'Free'));
@@ -298,17 +354,33 @@ export async function showEventEditor(main, route) {
   const back = () => go(calendarHome());
   // Whether to email the guests: asked when there are any (or some were
   // removed) and mail is set up.
+  // Whether to email the guests, asked the way Google Calendar asks: who
+  // would get what. Returns true (send), false (don't), 'setup' (save, then
+  // set up mail) or null (go back to editing).
   const askNotify = async (form, verb = 'save') => {
     const before = (original.guests || []).map((g) => g.email);
     const now = (form.guests || []).map((g) => g.email);
-    if (!organising || !mail.configured || (!now.length && !before.length)) return false;
+    if (!organising || (!now.length && !before.length)) return false;
+    const added = now.filter((g) => !before.includes(g));
+    const removed = before.filter((g) => !now.includes(g));
+    const strip = (x) => JSON.stringify({ ...x, guests: [], reminders: [], color: '' });
+    const changed = route.id && strip(form) !== strip(original);
+    const lines = verb === 'delete' ? ['Everyone invited gets a cancellation.']
+      : [added.length ? `${added.length === 1 ? added[0] : `${added.length} new guests`} ${added.length === 1 ? 'gets' : 'get'} an invitation.` : null,
+        removed.length ? `${removed.length === 1 ? removed[0] : `${removed.length} guests`} taken off ${removed.length === 1 ? 'gets' : 'get'} a cancellation.` : null,
+        changed && now.length - added.length > 0 ? 'The other guests get the update.' : null].filter(Boolean);
+    if (!lines.length) return false;
     return new Promise((resolve) => {
       let answer = null;
+      const body = mail.configured ? lines.map((l) => h('p', {}, l))
+        : [h('p', {}, 'The guests can only be emailed once your address is set up under Settings → Invitations.'), ...lines.map((l) => h('p', { class: 'hint' }, l))];
       dialog({
-        title: verb === 'delete' ? 'Tell the guests?' : 'Email the guests?',
-        body: h('p', {}, verb === 'delete' ? 'Send a cancellation to everyone invited?' : now.some((g) => !before.includes(g)) && before.length ? 'Send the invitation to new guests and the update to the others?' : before.length ? 'Send the update to the guests?' : 'Send the invitation to the guests?'),
+        title: verb === 'delete' ? 'Tell the guests?' : mail.configured ? 'Email the guests?' : 'Invitations are not set up',
+        body,
         onclose: () => resolve(answer),
-        actions: [{ label: 'Cancel' }, { label: 'Don\'t send', run: () => { answer = false; } }, { label: 'Send', kind: 'primary', run: () => { answer = true; } }],
+        actions: mail.configured
+          ? [{ label: 'Back to editing' }, { label: 'Don\'t send', run: () => { answer = false; } }, { label: 'Send', kind: 'primary', run: () => { answer = true; } }]
+          : [{ label: 'Back to editing' }, { label: 'Save without emailing', run: () => { answer = false; } }, { label: 'Set up email', kind: 'primary', run: () => { answer = 'setup'; } }],
       });
     });
   };
@@ -324,10 +396,11 @@ export async function showEventEditor(main, route) {
       if (!route.id) {
         const notify = await askNotify(form);
         if (notify === null) return;
-        const r = await post(`/calendars/${target}/events`, { tz: TZ, event: form, notify });
+        const r = await post(`/calendars/${target}/events`, { tz: TZ, event: form, notify: notify === true });
         initial = '';
         mailedToast(r, 'Event saved.');
         refreshReminders();
+        if (notify === 'setup') { go('#/settings/invitations'); return; }
         go(`#/calendar/${cal.view}/${form.start.slice(0, 10)}`);
         return;
       }
@@ -340,10 +413,11 @@ export async function showEventEditor(main, route) {
       }
       const notify = await askNotify(form);
       if (notify === null) return;
-      const r = await put(`/events/${route.id}`, { etag: data.etag, tz: TZ, scope, at: at || null, calId: target, event: form, notify });
+      const r = await put(`/events/${route.id}`, { etag: data.etag, tz: TZ, scope, at: at || null, calId: target, event: form, notify: notify === true });
       initial = '';
       mailedToast(r, 'Event saved.');
       refreshReminders();
+      if (notify === 'setup') { go('#/settings/invitations'); return; }
       back();
     } catch (e) {
       if (e.data && e.data.conflict) toast(e.message, { error: true, action: { label: 'Reload', run: () => { initial = ''; showEventEditor(main, route); } } });
@@ -356,10 +430,10 @@ export async function showEventEditor(main, route) {
       scope = await askScope('Delete');
       if (!scope) return;
     } else if (!await confirmDialog('Delete event', `Delete "${original.title || '(No title)'}"? It waits in the calendar's trash.`, 'Delete', { danger: true })) return;
-    const notify = (original.guests || []).length ? await askNotify({ guests: [] }, 'delete') : false;
+    const notify = (original.guests || []).length && mail.configured ? await askNotify({ guests: [] }, 'delete') : false;
     if (notify === null) return;
     try {
-      const r = await post(`/events/${route.id}/delete`, { etag: data.etag, tz: TZ, scope, at: at || null, notify });
+      const r = await post(`/events/${route.id}/delete`, { etag: data.etag, tz: TZ, scope, at: at || null, notify: notify === true });
       initial = '';
       mailedToast(r, 'Event deleted.');
       back();

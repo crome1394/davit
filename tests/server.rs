@@ -1013,13 +1013,26 @@ async fn invitations_by_email() {
     let sent: Vec<String> = outbox.lock()[1..].iter().map(|m| readable(m)).collect();
     assert!(sent.iter().any(|m| m.contains("Invitation: Planning") && m.contains("Some(\"kim@example.com\")")), "{sent:?}");
     assert!(sent.iter().any(|m| m.contains("Cancelled: Planning") && m.contains("Some(\"sam@example.com\")") && m.contains("METHOD:CANCEL")), "{sent:?}");
+    // Only a guest added: only they are emailed; the others hear nothing.
+    let open = s.api("GET", &format!("/api/events/{id}?tz=UTC"), &cookie, Value::Null).await.json();
+    let mut more = open["event"].clone();
+    more["guests"] = json!([{ "email": "kim@example.com" }, { "email": "ada.other@example.net", "name": "Ada (work)" }]);
+    let r = s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": "UTC", "event": more, "notify": true })).await.json();
+    assert_eq!(r["mailed"]["sent"], json!(1), "one of the account's other addresses can be invited: {r}");
+    assert!(readable(outbox.lock().last().unwrap()).contains("Some(\"ada.other@example.net\")"));
+    let open = s.api("GET", &format!("/api/events/{id}?tz=UTC"), &cookie, Value::Null).await.json();
+    let mut fewer = open["event"].clone();
+    fewer["guests"] = json!([{ "email": "kim@example.com" }]);
+    s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": "UTC", "event": fewer, "notify": true })).await;
+    assert!(readable(outbox.lock().last().unwrap()).contains("Cancelled"), "taken off: a cancellation");
     // Saved without sending: nothing goes out.
     let open = s.api("GET", &format!("/api/events/{id}?tz=UTC"), &cookie, Value::Null).await.json();
     let mut quiet = open["event"].clone();
     quiet["location"] = json!("Room 4");
+    let sent_so_far = outbox.lock().len();
     let r = s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": "UTC", "event": quiet })).await.json();
     assert!(r["mailed"].is_null());
-    assert_eq!(outbox.lock().len(), 3);
+    assert_eq!(outbox.lock().len(), sent_so_far);
 
     // Kim's answer arrives by email; only a message from Kim counts.
     let reply = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:UID_HERE\r\nDTSTAMP:20260101T000000Z\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:kim@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";

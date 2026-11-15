@@ -391,23 +391,31 @@ fn organize(conn: &Connection, user: &db::User, object: &mut Component) -> anyho
     Ok(email)
 }
 
-/// Invitations for an event this account organises: a new or updated one
-/// for everyone invited now, a cancellation for those no longer invited.
-fn invitations(conn: &Connection, data: &std::path::Path, user: &db::User, before: &[(String, String)], object: &Component, home: Tz) -> anyhow::Result<Option<Outbox>> {
+/// Invitations for an event this account organises, as Google Calendar
+/// sends them: an invitation to each new guest, a cancellation to each one
+/// taken off, and an update to the others only when the event itself
+/// changed (`changed`). Anyone may be a guest, the account's other
+/// addresses included; only the organiser is not mailed.
+fn invitations(conn: &Connection, data: &std::path::Path, user: &db::User, before: &[(String, String)], object: &Component, home: Tz, changed: bool) -> anyhow::Result<Option<Outbox>> {
     let Some((settings, secret)) = crate::mail::ready(conn, data, user.id)? else { return Ok(None) };
     let mine = my_addresses(conn, user)?;
     if !crate::itip::organizer(object).is_some_and(|o| mine.contains(&o)) {
         return Ok(None);
     }
-    let now: Vec<(String, String)> = crate::itip::guests(object).into_iter().filter(|(e, _)| !mine.contains(e)).collect();
+    let organizer = crate::itip::organizer(object);
+    let now: Vec<(String, String)> = crate::itip::guests(object);
     let mut mails = Vec::new();
     let calendar = crate::itip::request(object);
     for (email, name) in &now {
-        let kind = if before.iter().any(|(e, _)| e == email) { "update" } else { "invite" };
+        let known = before.iter().any(|(e, _)| e == email);
+        if known && !changed {
+            continue;
+        }
+        let kind = if known { "update" } else { "invite" };
         let (subject, text) = crate::itip::describe(object, kind, home);
         mails.push(crate::mail::Mail { to: email.clone(), to_name: name.clone(), subject, text, method: "REQUEST".into(), calendar: calendar.clone() });
     }
-    let gone: Vec<&(String, String)> = before.iter().filter(|(e, _)| !now.iter().any(|(n, _)| n == e) && !mine.contains(e)).collect();
+    let gone: Vec<&(String, String)> = before.iter().filter(|(e, _)| !now.iter().any(|(n, _)| n == e) && Some(e) != organizer.as_ref()).collect();
     if !gone.is_empty() {
         let calendar = crate::itip::cancel(object, None);
         let (subject, text) = crate::itip::describe(object, "cancel", home);
@@ -429,7 +437,6 @@ fn cancellations(conn: &Connection, data: &std::path::Path, user: &db::User, obj
     let (subject, text) = crate::itip::describe(object, "cancel", home);
     let mails: Vec<_> = crate::itip::guests(object)
         .into_iter()
-        .filter(|(e, _)| !mine.contains(e))
         .map(|(to, to_name)| crate::mail::Mail { to, to_name, subject: subject.clone(), text: text.clone(), method: "CANCEL".into(), calendar: calendar.clone() })
         .collect();
     Ok((!mails.is_empty()).then_some(Outbox { settings, secret, mails }))
@@ -453,7 +460,7 @@ async fn create_event(AxState(state): AxState<State>, auth: Auth, Path(c): Path<
         organize(&conn, &auth.user, &mut object)?;
         let href = cal::href_for(&conn, calendar.id, &uid)?;
         let put = cal::put_event(&conn, calendar.id, &href, &object.to_text(), "web").map_err(put_err)?;
-        let outbox = if body.notify { invitations(&conn, &state.cfg.data, &auth.user, &[], &object, home).map_err(|e| crate::mail::as_api(&e))? } else { None };
+        let outbox = if body.notify { invitations(&conn, &state.cfg.data, &auth.user, &[], &object, home, true).map_err(|e| crate::mail::as_api(&e))? } else { None };
         (put, outbox)
     };
     let mailed = deliver(outbox).await;
@@ -511,6 +518,7 @@ async fn update_event(AxState(state): AxState<State>, auth: Auth, Path(id): Path
             _ => None,
         };
         let mut parsed = parse_stored(&stored)?;
+        let original = parsed.clone();
         let before = crate::itip::guests(&parsed);
         let series = repeats(&parsed);
         let scope = if series && at.is_some() { body.scope.as_str() } else { "all" };
@@ -557,9 +565,10 @@ async fn update_event(AxState(state): AxState<State>, auth: Auth, Path(id): Path
         })?;
         let mut outbox = None;
         if body.notify && body.event.is_some() {
-            outbox = invitations(&conn, &state.cfg.data, &auth.user, &before, &parsed, home).map_err(|e| crate::mail::as_api(&e))?;
+            let changed = crate::itip::details(&original) != crate::itip::details(&parsed);
+            outbox = invitations(&conn, &state.cfg.data, &auth.user, &before, &parsed, home, changed).map_err(|e| crate::mail::as_api(&e))?;
             if let Some(next) = &split_off
-                && let Some(more) = invitations(&conn, &state.cfg.data, &auth.user, &[], next, home).map_err(|e| crate::mail::as_api(&e))?
+                && let Some(more) = invitations(&conn, &state.cfg.data, &auth.user, &[], next, home, true).map_err(|e| crate::mail::as_api(&e))?
             {
                 match outbox.as_mut() {
                     Some(o) => o.mails.extend(more.mails),
@@ -616,7 +625,7 @@ async fn delete_event(AxState(state): AxState<State>, auth: Auth, Path(id): Path
             match (scope, at) {
                 ("one", Some(due)) => cancellations(&conn, &state.cfg.data, &auth.user, &original, event::occurrence_id(&original, home, due), home).map_err(mapped)?,
                 // The series now ends earlier: guests get the shortened one.
-                ("following", Some(_)) if !whole => invitations(&conn, &state.cfg.data, &auth.user, &crate::itip::guests(&parsed), &parsed, home).map_err(mapped)?,
+                ("following", Some(_)) if !whole => invitations(&conn, &state.cfg.data, &auth.user, &crate::itip::guests(&parsed), &parsed, home, true).map_err(mapped)?,
                 _ => cancellations(&conn, &state.cfg.data, &auth.user, &original, None, home).map_err(mapped)?,
             }
         } else {

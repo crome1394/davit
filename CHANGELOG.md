@@ -122,6 +122,12 @@ All notable changes to Davit. The format follows
 
 ### Changed
 
+- Guests work as in Google Calendar: invite by name or address with
+  suggestions from contacts, your own other addresses included; the
+  organiser is listed first; saving asks whether to email, and only the
+  people concerned are emailed (invitations to new guests, cancellations to
+  removed ones, updates only when the event changed).
+
 - Settings are grouped in a list down the side: General (shared), Contacts,
   Calendar and Administration. The colour theme moved to Appearance.
 
