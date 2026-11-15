@@ -1,17 +1,18 @@
 # Davit
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![CardDAV: RFC 6352](https://img.shields.io/badge/CardDAV-RFC%206352-0f766e)](docs/sync.md)
+[![CalDAV: RFC 4791](https://img.shields.io/badge/CalDAV-RFC%204791-0f766e)](docs/sync.md)
 [![vCard 3.0 and 4.0](https://img.shields.io/badge/vCard-3.0%20%7C%204.0-0f766e)](ARCHITECTURE.md)
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-informational?logo=linux&logoColor=white)](docs/deploy.md)
 [![Database: SQLite](https://img.shields.io/badge/database-SQLite-003B57?logo=sqlite&logoColor=white)](ARCHITECTURE.md)
 [![Self-hosted](https://img.shields.io/badge/self--hosted-yes-2ea44f)](docs/deploy.md)
 [![No JavaScript dependencies](https://img.shields.io/badge/JS%20dependencies-none-2ea44f)](AGENTS.md)
 
-A self-hosted contacts server. Your address book lives on your own machine,
-syncs with your phone over CardDAV, and has a web interface for everything
-else.
+A self-hosted contacts and calendar server. Your address book and your
+calendars live on your own machine, sync with your phone over CardDAV and
+CalDAV, and have a web interface for everything else.
 
 ![The contact list](docs/screenshots/contacts.png)
 
@@ -19,15 +20,16 @@ else.
 
 | | |
 |---|---|
-| **Sync** | Standard CardDAV, built with DAVx5 in mind; incremental sync, conflict checks |
-| **Nothing lost** | Cards are stored as sent; an edit changes only the edited lines, unknown fields stay |
+| **Sync** | Standard CardDAV and CalDAV, built with DAVx5 in mind; incremental sync, conflict checks |
+| **Calendar** | Day, week, month and schedule views; repeating events (change one, the rest, or all); drag to move; reminders; birthdays from your contacts; `.ics` import from Google |
+| **Nothing lost** | Cards and events are stored as sent; an edit changes only the edited lines, unknown fields stay |
 | **Contacts** | Names, phones, emails, addresses, dates, websites, chat, relations, custom fields, photos |
 | **Organise** | Labels (both ways phones store groups), stars, search, sort, several address books |
 | **Fix** | Finds duplicates and merges them without dropping a detail |
-| **Undo** | Trash for 30 days (also for deletions made on a phone), history of every change |
+| **Undo** | Trash for 30 days for contacts and events (also for deletions made on a phone), history of every change |
 | **Move** | Import vCard 2.1/3.0/4.0 (Google, Apple, phones); export one, some or all; QR code |
 | **Security** | Argon2id, two-step sign-in, per-device sync passwords, guess limit, activity log |
-| **Backups** | Automatic, optionally encrypted (age), plain vCards inside; restore from the browser |
+| **Backups** | Automatic, optionally encrypted (age), plain vCards and `.ics` files inside; restore from the browser |
 | **Small** | One binary with the UI built in; about 6 MB of RAM when idle |
 
 ## Screenshots
@@ -39,6 +41,10 @@ else.
 | Merge and fix | Phone sync |
 |---|---|
 | ![Duplicates](docs/screenshots/merge.png) | ![Sync settings](docs/screenshots/sync.png) |
+
+| Calendar | An event |
+|---|---|
+| ![The week view](docs/screenshots/calendar.png) | ![An event's card](docs/screenshots/event.png) |
 
 ## Quick start
 

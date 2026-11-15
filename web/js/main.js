@@ -13,6 +13,8 @@ import { showDetail } from './detail.js';
 import { showEditor, editorIsDirty } from './edit.js';
 import { showMerge, showTrash, importDialog } from './pages.js';
 import { showSettings } from './settings.js';
+import { showCalendar, parseCalendarRoute, renderCalendarSide, calendarKey, refreshCalendar, closePopover, calendarHome } from './calendar.js';
+import { showEventEditor, calEditorIsDirty } from './calendit.js';
 
 const root = document.getElementById('app');
 let mainEl, sideEl, searchEl, accountEl;
@@ -38,6 +40,7 @@ function parseRoute() {
     case 'merge': return { name: 'merge' };
     case 'trash': return { name: 'trash' };
     case 'settings': return { name: 'settings', tab: parts[1] || 'account' };
+    case 'calendar': return parseCalendarRoute(parts);
     default: return { name: 'list' };
   }
 }
@@ -56,6 +59,9 @@ function frame() {
   const top = h('header', { class: 'topbar' },
     iconButton('menu', 'Menu', () => document.body.classList.toggle('nav-open'), 'nav-toggle'),
     h('a', { class: 'brand', href: '#/' }, h('img', { src: '/favicon.svg', alt: '' }), h('span', {}, 'Davit')),
+    h('nav', { class: 'apps', 'aria-label': 'Apps' },
+      h('a', { class: 'app-link contacts', href: '#/', title: 'Contacts' }, icon('users'), h('span', {}, 'Contacts')),
+      h('a', { class: 'app-link calendar', href: '#/calendar', title: 'Calendar', onclick: (ev) => { ev.preventDefault(); go(calendarHome()); } }, icon('calendar'), h('span', {}, 'Calendar'))),
     h('div', { class: 'search' }, icon('search'), searchEl),
     h('div', { class: 'topbar-end' },
       iconButton('settings', 'Settings', () => go('#/settings')),
@@ -100,7 +106,10 @@ function navItem(hash, iconName, label, count, active, extra) {
     count !== null && count !== undefined && count !== '' ? h('span', { class: 'nav-count' }, count) : null, extra || null);
 }
 
+const inCalendar = () => route.name === 'calendar' || route.name === 'cal-edit';
+
 function renderSide() {
+  if (inCalendar()) { renderCalendarSide(sideEl); return; }
   const books = state.session.books;
   clear(sideEl);
   add(sideEl, h('button', { class: 'create', type: 'button', onclick: newContact }, icon('plus'), 'Create contact'));
@@ -345,6 +354,13 @@ function renderMain({ keepScroll = false } = {}) {
 
 async function onRoute() {
   const next = parseRoute();
+  if (route.name === 'cal-edit' && calEditorIsDirty() && next.name !== 'cal-edit') {
+    const leave = await confirmDialog('Discard changes?', 'This event has changes that are not saved.', 'Discard', { danger: true });
+    if (!leave) {
+      history.replaceState(null, '', route.id ? `#/calendar/edit/${route.id}${route.at ? `/${route.at}` : ''}` : '#/calendar/new');
+      return;
+    }
+  }
   if (route.name === 'edit' && editorIsDirty() && !(next.name === 'edit' && next.id === route.id)) {
     const leave = await confirmDialog('Discard changes?', 'This contact has changes that are not saved.', 'Discard', { danger: true });
     if (!leave) {
@@ -354,7 +370,9 @@ async function onRoute() {
   }
   route = next;
   cursor = -1;
+  closePopover();
   document.body.classList.remove('nav-open');
+  document.body.classList.toggle('app-calendar', inCalendar());
   renderSide();
   mainEl.className = 'main';
   if (route.name !== 'list') { state.selected.clear(); }
@@ -364,11 +382,18 @@ async function onRoute() {
     case 'merge': await showMerge(mainEl); break;
     case 'trash': await showTrash(mainEl); break;
     case 'settings': await showSettings(mainEl, route.tab); break;
+    case 'calendar': await showCalendar(mainEl, route); break;
+    case 'cal-edit': await showEventEditor(mainEl, route); break;
     default: renderMain(); mainEl.scrollTop = 0;
   }
 }
 
 function shortcutsDialog() {
+  const calendarKeys = [['t', 'Today'], ['j / k', 'Next / previous period'], ['d w m a', 'Day, week, month, schedule'], ['c', 'Create event']];
+  if (route.name === 'calendar') {
+    dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, calendarKeys.map(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)])), actions: [{ label: 'Close' }] });
+    return;
+  }
   const keys = [['/', 'Search'], ['c', 'Create contact'], ['j / k', 'Next / previous contact'], ['Enter', 'Open contact'],
     ['x', 'Select contact'], ['s', 'Star contact'], ['e', 'Edit contact'], ['#', 'Delete'], ['Esc', 'Back, or clear selection'], ['?', 'This list']];
   dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, keys.map(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)])), actions: [{ label: 'Close' }] });
@@ -389,10 +414,11 @@ function onKey(ev) {
   if (ev.key === 'Escape') {
     if (typing && t === searchEl) { searchEl.value = ''; state.query = ''; searchEl.blur(); renderMain(); return; }
     if (typing) return;
-    if (state.selected.size) { state.selected.clear(); renderMain({ keepScroll: true }); } else if (route.name !== 'list' && route.name !== 'edit') history.back();
+    if (state.selected.size) { state.selected.clear(); renderMain({ keepScroll: true }); } else if (!['list', 'edit', 'calendar', 'cal-edit'].includes(route.name)) history.back();
     return;
   }
   if (typing) return;
+  if (route.name === 'calendar') { if (ev.key === '?') shortcutsDialog(); else calendarKey(ev); return; }
   const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.row[data-id]') : null;
   const id = focused ? Number(focused.dataset.id) : route.name === 'detail' ? route.id : null;
   switch (ev.key) {
@@ -423,7 +449,10 @@ async function start() {
   document.addEventListener('keydown', onKey);
   window.addEventListener('davit:signed-out', () => location.reload());
   // Changes made on a phone appear without a manual refresh.
-  const refresh = () => { if (!document.hidden) loadContacts({ quiet: true }); };
+  const refresh = () => {
+    if (document.hidden) return;
+    if (route.name === 'calendar') refreshCalendar(); else loadContacts({ quiet: true });
+  };
   setInterval(refresh, 45000);
   window.addEventListener('focus', refresh);
   await onRoute();

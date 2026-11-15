@@ -1,0 +1,171 @@
+// Browser test of the calendar against the throwaway server (see run.sh):
+// the views, creating, opening, editing one occurrence, dragging, the
+// schedule, birthdays from the demo contacts. Prints one line per check.
+import puppeteer from "npm:puppeteer-core@23.11.1";
+
+const OUT = Deno.args[0];
+const BASE = Deno.env.get("DAVIT_URL") ?? "http://127.0.0.1:3941";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+const check = (name: string, ok: boolean, extra = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${name} ${ok ? "" : extra}`);
+  if (!ok) failed++;
+};
+
+const browser = await puppeteer.launch({
+  executablePath: Deno.env.get("CHROME") ?? "/usr/bin/google-chrome-stable",
+  headless: true,
+  args: ["--no-sandbox"],
+});
+const p = await browser.newPage();
+await p.emulateTimezone("America/New_York");
+p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
+p.on("console", (m) => {
+  const t = m.text();
+  if ((m.type() === "error" || m.type() === "warning") && !t.includes("401")) { console.log("CONSOLE:", t); failed++; }
+});
+const text = (sel: string) => p.$eval(sel, (e) => e.textContent || "");
+const has = async (sel: string) => !!(await p.$(sel));
+const clickText = async (sel: string, t: string) => {
+  const ok = await p.evaluate((sel, t) => {
+    const el = [...document.querySelectorAll(sel)].find((x) => x.textContent!.trim().includes(t)) as HTMLElement | undefined;
+    if (el) el.click();
+    return !!el;
+  }, sel, t);
+  if (!ok) { console.log("FAIL no element", sel, t); failed++; }
+  await sleep(400);
+};
+const shot = (name: string) => p.screenshot({ path: `${OUT}/${name}.png` });
+const api = (method: string, path: string, body?: unknown) =>
+  p.evaluate(async (method, path, body) => {
+    const r = await fetch(`/api${path}`, { method, headers: { "X-Davit": "1", "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    return r.json();
+  }, method, path, body);
+
+await p.setViewport({ width: 1360, height: 900 });
+await p.goto(BASE, { waitUntil: "load" });
+await p.waitForSelector(".login-card");
+await p.type("input[name=username]", "demo");
+await p.type("input[name=password]", "demo-password-123");
+await p.keyboard.press("Enter");
+await p.waitForSelector(".row[data-id]");
+
+// A weekly event to work with, made through the API the page uses.
+const cal = (await api("GET", "/calendars")).calendars[0].id;
+const tz = "America/New_York";
+await api("POST", `/calendars/${cal}/events`, { tz, event: { title: "Stand-up", start: "2026-12-07T10:00", end: "2026-12-07T10:30", timezone: tz, busy: true, status: "confirmed", reminders: [10], repeat: { freq: "weekly", interval: 1, ends: "never" } } });
+await api("POST", `/calendars/${cal}/events`, { tz, event: { title: "Flight AC 123 to Lisbon", start: "2026-12-09T07:00", end: "2026-12-09T09:45", timezone: tz, busy: true, status: "confirmed", reminders: [] } });
+
+// ---- week view, from the app switcher
+await clickText(".app-link", "Calendar");
+await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
+await p.waitForSelector(".tg-ev");
+await sleep(300);
+check("week view shows the events", (await text(".tgrid")).includes("Stand-up") && (await text(".tgrid")).includes("Lisbon"));
+check("birthdays from contacts are on top", (await text(".tg-allday")).includes("Ada Lovelace's birthday") && (await text(".tg-allday")).includes("Grace Hopper's birthday"));
+check("the title names the month", (await text(".cal-head h1")).includes("December 2026"));
+check("the mini month is there", await has(".mini .mini-day.inview"));
+await shot("calendar-week");
+
+// ---- a card, with its little scene
+await clickText(".tg-ev", "Lisbon");
+await p.waitForSelector(".popover .card-ev");
+check("the flight card has its scene", await has(".popover .banner.theme-flight svg .plane"));
+check("the card says when", (await text(".popover")).includes("Wednesday, December 9") && (await text(".popover")).includes("7:00am"));
+await shot("calendar-card");
+await p.keyboard.press("Escape");
+await sleep(200);
+await clickText(".tg-allday .chip-ev", "Ada Lovelace");
+await p.waitForSelector(".popover .banner.theme-birthday");
+check("a birthday card links to the contact", (await text(".popover")).includes("Open contact"));
+await p.keyboard.press("Escape");
+
+// ---- editing one occurrence of the series
+await clickText(".tg-ev", "Stand-up");
+await p.waitForSelector(".popover .card-ev");
+check("the card describes the repeat", (await text(".popover")).includes("Weekly on Monday"));
+await p.click('.popover .icon-btn[title="Edit event"]');
+await p.waitForSelector(".ev-form");
+const title = await p.$(".ev-title");
+await title!.click({ clickCount: 3 });
+await title!.type("Stand-up (moved)");
+await p.click(".detail-head .btn.primary");
+await p.waitForSelector("dialog[open] .scope");
+check("saving a repeating event asks how far", (await text("dialog[open]")).includes("This and following events"));
+await shot("calendar-scope");
+await clickText("dialog[open] .btn", "OK");
+await p.waitForSelector(".tg-ev");
+await sleep(500);
+const after = await api("GET", `/events?from=2026-12-06&to=2026-12-20&tz=${encodeURIComponent(tz)}`);
+const names = after.events.filter((e: { title: string }) => e.title.startsWith("Stand")).map((e: { start: string; title: string }) => `${e.start} ${e.title}`);
+check("only that occurrence changed", JSON.stringify(names) === JSON.stringify(["2026-12-07T10:00 Stand-up (moved)", "2026-12-14T10:00 Stand-up"]), JSON.stringify(names));
+
+// ---- dragging an event an hour later
+const flight = await p.evaluateHandle(() => [...document.querySelectorAll(".tg-ev")].find((x) => x.textContent!.includes("Lisbon")));
+const box = (await flight.asElement()!.boundingBox())!;
+await p.mouse.move(box.x + box.width / 2, box.y + 10);
+await p.mouse.down();
+await p.mouse.move(box.x + box.width / 2, box.y + 34, { steps: 4 });
+await p.mouse.move(box.x + box.width / 2, box.y + 58, { steps: 4 });
+await p.mouse.up();
+await sleep(900);
+const moved = (await api("GET", `/events?from=2026-12-09&to=2026-12-10&tz=${encodeURIComponent(tz)}`)).events.find((e: { title: string }) => e.title.includes("Lisbon"));
+check("dragging moves the event", moved && moved.start === "2026-12-09T08:00" && moved.end === "2026-12-09T10:45", JSON.stringify(moved));
+
+// ---- quick create by clicking an empty hour
+await p.evaluate(() => { document.querySelector(".tg-scroll")!.scrollTop = 12 * 48; });
+const col = (await (await p.$$(".tg-col"))[4].boundingBox())!;
+await p.mouse.click(col.x + col.width / 2, col.y + 14 * 48 + 10);
+await p.waitForSelector(".popover .quick");
+check("clicking an hour offers a new event there", (await text(".popover")).includes("2:00pm"));
+await p.type(".popover .quick input", "Dentist");
+await p.keyboard.press("Enter");
+await sleep(900);
+check("quick create saves it", (await text(".tgrid")).includes("Dentist"));
+
+// ---- month view and the schedule
+await p.keyboard.press("m");
+await p.waitForSelector(".month .mrow");
+await sleep(400);
+check("month view by keyboard", (await text(".month")).includes("Dentist") && (await text(".cal-head h1")).includes("December 2026"));
+await shot("calendar-month");
+await p.keyboard.press("a");
+await p.waitForSelector(".agenda");
+await sleep(300);
+check("the schedule lists the days", (await text(".agenda")).includes("Lisbon") && (await text(".agenda")).includes("birthday"));
+await shot("calendar-schedule");
+
+// ---- a new calendar with its colour, and the editor for a new event
+await p.click('.sidebar .icon-btn[title="New calendar"]');
+await p.waitForSelector("dialog[open] .swatches");
+await p.type("dialog[open] input", "Family");
+await p.click('dialog[open] .swatch-pick[title="Grape"]');
+await clickText("dialog[open] .btn", "Create");
+await sleep(600);
+check("a new calendar appears in the list", (await text(".sidebar")).includes("Family"));
+await p.goto(`${BASE}/#/calendar/new`);
+await p.waitForSelector(".ev-form");
+await p.type(".ev-title", "Birthday party");
+await sleep(200);
+check("the repeat list offers the usual choices", (await p.$$eval(".times select option", (o) => o.map((x) => x.textContent).join("|"))).includes("Every weekday"));
+await shot("calendar-editor");
+await p.click('.detail-head .icon-btn[title="Cancel"]');
+await sleep(400);
+check("leaving a changed new event asks first", (await text("dialog[open] h2")) === "Discard changes?");
+await clickText("dialog[open] .btn", "Discard");
+await sleep(300);
+
+// ---- phone width
+await p.setViewport({ width: 400, height: 820 });
+await p.goto(`${BASE}/#/calendar/agenda/2026-12-06`);
+await p.waitForSelector(".agenda");
+await sleep(300);
+await shot("calendar-mobile");
+await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
+await p.waitForSelector(".tg-ev");
+await sleep(300);
+await shot("calendar-mobile-week");
+
+console.log(failed ? `${failed} FAILED` : "ALL OK");
+await browser.close();
+if (failed) Deno.exit(1);

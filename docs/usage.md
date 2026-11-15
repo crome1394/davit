@@ -80,6 +80,35 @@ that cannot be read are listed; the rest are imported.
 single contact can be exported from their own menus. A contact's
 **Show QR code** lets another phone add it with its camera.
 
+## Calendar
+
+**Calendar** at the top switches between your contacts and your calendars.
+Choose **Day**, **Week**, **Month** or **Schedule** at the top right, or
+press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
+
+- **Creating:** click an empty hour (or drag down over several), type a
+  title and press Enter. **More options** or the **Create** button opens
+  the full editor: times and time zone, all day, repeating, place, a web
+  link, notifications, which calendar, busy or free, and a description.
+- **Changing:** click an event for its card, then the pencil. Drag an event
+  to move it; drag its bottom edge to make it longer or shorter. For a
+  repeating event Davit asks whether the change is for this event, this
+  and the following ones, or all of them, as phones do.
+- **Repeating:** the usual choices (daily, weekly on a day, every weekday,
+  monthly on a date or on, say, the second Tuesday, yearly) or **Custom**.
+  A rule made elsewhere that the form cannot show is kept exactly as it is.
+- **Calendars:** the sidebar lists them; untick one to hide it. Its ⋮ menu
+  has its colour and name, import, export, its trash and deleting it.
+- **Birthdays and anniversaries** of your contacts appear by themselves,
+  under **Other**. Open one for a link to the contact.
+- **Importing from Google:** Google Calendar → Settings → Import & export →
+  Export, unzip the download, then a calendar's ⋮ → **Import events** with
+  one of the `.ics` files. Importing twice changes nothing.
+
+Events about birthdays, anniversaries, flights, trips, meals, workouts,
+appointments and parties get a small animated picture on their card, chosen
+from the title. Anyone whose system asks for reduced motion sees it still.
+
 ## Your own contact
 
 A contact's ⋮ → **This is me**, or **Settings → Account → Your own

@@ -26,6 +26,15 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Web calendar**: day, week, month and schedule views; a mini month and
+  the list of calendars in the sidebar; quick create by clicking or dragging
+  over empty hours; an editor with time zones, repeating (common choices
+  and custom rules), notifications, place, link, busy or free; changing or
+  deleting one occurrence, this and the following ones, or all; dragging
+  to move and resizing; calendars with colours; each calendar's trash;
+  `.ics` import (Google's export included) and export; birthdays and
+  anniversaries from contacts; small animated pictures on event cards.
+
 - **Calendars over CalDAV** (RFC 4791): every account has a calendar that
   phones can sync events with, the same way as contacts: discovery through
   `/.well-known/caldav`, `calendar-multiget`, `calendar-query` with a
