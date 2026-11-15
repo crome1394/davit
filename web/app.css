@@ -790,6 +790,7 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .cal-item:hover { background: var(--hover); }
 .cal-item input { width: 18px; height: 18px; margin: 0; }
 .cal-item:hover .nav-more, .cal-item:focus-within .nav-more { display: inline-grid; }
+.nav-count.warn { color: var(--danger); font-weight: 700; }
 
 /* ---- calendar: popovers and cards */
 

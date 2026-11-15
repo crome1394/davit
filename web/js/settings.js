@@ -3,6 +3,7 @@
 import { api, get, post, put, del } from './api.js';
 import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
 import { state, go, loadSession, loadContacts, changed, saveSettings, setting, meContact, setMe, sorted } from './app.js';
+import { cal, loadCalendars, subscribeDialog, subSettings, refreshSub, unsubscribe } from './calendar.js';
 
 // Settings come in groups: what both apps share, then each app's own, then
 // what only the administrator sees. More are added as features arrive, so
@@ -10,7 +11,7 @@ import { state, go, loadSession, loadContacts, changed, saveSettings, setting, m
 export const GROUPS = [
   ['General', [['account', 'Account', 'user'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'shield'], ['sync', 'Phone sync', 'sync']]],
   ['Contacts', [['contacts', 'Contacts', 'users'], ['books', 'Address books', 'book']]],
-  ['Calendar', [['calendar', 'Calendar', 'calendar']]],
+  ['Calendar', [['calendar', 'Calendar', 'calendar'], ['subscriptions', 'Subscriptions', 'link']]],
   ['Administration', [['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']], true],
 ];
 // The tabs that belong to one app; the rest are shared.
@@ -539,5 +540,21 @@ async function calendar() {
   ];
 }
 
-const PAGES = { account, appearance, security, sync, contacts, books, calendar, people, backups, server };
+async function subscriptions(redraw) {
+  await loadCalendars();
+  return [card('Subscribed calendars',
+    h('p', { class: 'hint' }, 'Calendars published on the web by address (.ics or webcal://): a family calendar kept at Google, Outlook or iCloud, public holidays, a team\'s schedule. Davit shows them and keeps them up to date; it cannot change them. An event can be copied into your own calendar.'),
+    table(['Calendar', 'Updated', 'Checks', ''], cal.subs.map((s) => [
+      h('span', {}, h('strong', {}, s.name), s.error ? h('span', { class: 'form-error inline' }, ` ${s.error}`) : null),
+      s.updated ? when(s.updated) : '—',
+      { 1: 'Hourly', 3: 'Every 3 h', 6: 'Every 6 h', 12: 'Every 12 h', 24: 'Daily', 168: 'Weekly' }[s.everyHours] || '',
+      h('span', { class: 'row-acts' },
+        button('Refresh', () => refreshSub(s, redraw), { kind: 'text' }),
+        button('Edit', () => subSettings(s, redraw), { kind: 'text' }),
+        button('Unsubscribe', () => unsubscribe(s, redraw), { kind: 'text danger' })),
+    ]), 'None yet.'),
+    h('div', { class: 'card-foot' }, button('Subscribe by address', () => subscribeDialog(redraw), { kind: 'primary', icon: 'plus' })))];
+}
+
+const PAGES = { account, appearance, security, sync, contacts, books, calendar, subscriptions, people, backups, server };
 

@@ -38,12 +38,14 @@ passwords are separate and keep working until revoked.
   Photos that arrive by sync are stored as sent but only served if they
   really are JPEG, PNG, GIF, WebP or BMP.
 - **Davit calls out only when you ask.** Syncing and importing never
-  contact another server. The one exception is **Download photos** under
-  Merge and fix, which fetches photos that contacts hold as web links. It
-  accepts `https` links only and refuses any address that is not on the
-  public internet (the check is made when connecting, so a redirect or a
-  crafted host name cannot reach your network), and the result is
-  re-encoded like any uploaded photo.
+  contact another server. Two things do: **Download photos** under Merge
+  and fix, which fetches photos that contacts hold as web links, and
+  **subscribed calendars**, which are fetched when you add one and then on
+  the schedule you chose. Both accept `https` addresses only and refuse any
+  address that is not on the public internet (the check is made when
+  connecting, so a redirect or a crafted host name cannot reach your
+  network). Photos are re-encoded like any upload; a subscription's address
+  is never written to the log, since it often works as a password.
 - **Administrators** can add and remove accounts and reset another
   account's password or two-step sign-in, each time after entering their
   own password again. They cannot read another account's contacts through

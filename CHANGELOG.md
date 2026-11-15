@@ -26,6 +26,13 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Subscribed calendars**: show any calendar published by address (`.ics`
+  or `webcal://`), such as a family calendar kept at Google, Outlook or
+  iCloud, or public holidays. Read-only, refreshed on a schedule you choose
+  (hourly to weekly) or by hand; an event can be copied into your own
+  calendar. Managed from the sidebar's **Other calendars** or Settings →
+  Subscriptions.
+
 - **Right-click an event** for a quick menu: answer an invitation yes, no or
   maybe; give it a colour; edit; delete. Answering works on events where
   one of your addresses is a guest.
@@ -122,6 +129,8 @@ All notable changes to Davit. The format follows
   contact group method to choose (per-contact categories) and why.
 
 ### Fixed
+
+- A dialog's button stayed disabled after its action failed.
 
 - The **Convert** button under Merge and fix called an address the server
   does not have and failed with "405".

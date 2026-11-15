@@ -1,12 +1,12 @@
-//! Downloads a contact photo that a card holds only as a web link, so the
-//! picture can be stored in the card itself.
+//! The one place Davit calls out to the internet: downloading a photo a
+//! contact holds only as a web link (when the owner asks), and fetching a
+//! calendar the owner subscribed to (when they add it, and on a schedule).
+//! A sync or an import never triggers either.
 //!
-//! This is the one place Davit calls out to the internet, and only when the
-//! signed-in owner asks for it; a sync or an import never triggers it. A
-//! link in a card is untrusted, so the request is fenced in: `https` only,
-//! and only to public addresses, checked at the moment of connecting so that
-//! neither a redirect nor a host name that resolves inward can reach the
-//! local network.
+//! An address from a card or typed into a form is untrusted, so every
+//! request is fenced in: `https` only, and only to public addresses, checked
+//! at the moment of connecting so that neither a redirect nor a host name
+//! that resolves inward can reach the local network.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
@@ -77,31 +77,90 @@ impl Resolver for PublicOnly {
     }
 }
 
-/// Fetches the picture at `url` and returns it re-encoded as a plain JPEG.
-/// The error is a sentence for the person who asked.
-pub fn picture(url: &str) -> Result<Vec<u8>, String> {
-    if !(url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://")) {
-        return Err("Only https links are downloaded.".into());
-    }
+fn https(url: &str) -> Result<(), String> {
+    if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") { Ok(()) } else { Err("Only https links are downloaded.".into()) }
+}
+
+/// The fenced client: `https` only, public addresses only, no proxy (a
+/// proxy would do the name lookup itself, past the check), few redirects.
+fn agent(timeout: u64) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .https_only(true)
-        // A proxy would do the name lookup itself, past the check above.
         .proxy(None)
         .max_redirects(3)
-        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent("Davit")
+        .timeout_global(Some(Duration::from_secs(timeout)))
         .build();
-    let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), PublicOnly(DefaultResolver::default()));
-    let mut response = agent.get(url).call().map_err(|e| match e {
-        ureq::Error::StatusCode(code) => format!("The link answered with error {code}; the picture may be gone."),
+    ureq::Agent::with_parts(config, DefaultConnector::default(), PublicOnly(DefaultResolver::default()))
+}
+
+fn call_error(e: &ureq::Error, what: &str) -> String {
+    match e {
+        ureq::Error::StatusCode(404 | 410) => format!("The link leads nowhere any more (the {what} may be gone)."),
+        ureq::Error::StatusCode(401 | 403) => "The link is refused: it may be private, or no longer valid.".to_string(),
+        ureq::Error::StatusCode(code) => format!("The link answered with error {code}."),
         ureq::Error::HostNotFound => "The link's address was not found, or is not on the public internet.".to_string(),
         ureq::Error::Timeout(_) => "The link took too long to answer.".to_string(),
         _ => "The link could not be reached.".to_string(),
-    })?;
+    }
+}
+
+/// Fetches the picture at `url` and returns it re-encoded as a plain JPEG.
+/// The error is a sentence for the person who asked.
+pub fn picture(url: &str) -> Result<Vec<u8>, String> {
+    https(url)?;
+    let mut response = agent(20).get(url).call().map_err(|e| call_error(&e, "picture"))?;
     let bytes = response.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| match e {
         ureq::Error::BodyExceedsLimit(_) => "The picture is too large.".to_string(),
         _ => "The download was cut short.".to_string(),
     })?;
     photo::normalize(&bytes).map_err(|_| "The link does not lead to a picture.".to_string())
+}
+
+/// Largest calendar accepted from a subscription.
+const MAX_CALENDAR: u64 = 20 * 1024 * 1024;
+
+pub enum Fetched {
+    /// The server says nothing changed since the copy named by the tags.
+    Unchanged,
+    Calendar { text: String, etag: String, modified: String },
+}
+
+/// `webcal://…` is how calendar links are often written; it means https.
+pub fn calendar_url(url: &str) -> String {
+    let url = url.trim();
+    match url.get(..9) {
+        Some(p) if p.eq_ignore_ascii_case("webcal://") => format!("https://{}", &url[9..]),
+        _ => url.to_string(),
+    }
+}
+
+/// Fetches a subscribed calendar. `etag` and `modified` are what the
+/// server sent last time, so it can answer "unchanged" instead.
+pub fn calendar(url: &str, etag: &str, modified: &str) -> Result<Fetched, String> {
+    let url = calendar_url(url);
+    https(&url)?;
+    let mut request = agent(60).get(&url).header("Accept", "text/calendar, */*;q=0.5");
+    if !etag.is_empty() {
+        request = request.header("If-None-Match", etag);
+    }
+    if !modified.is_empty() {
+        request = request.header("If-Modified-Since", modified);
+    }
+    let mut response = request.call().map_err(|e| call_error(&e, "calendar"))?;
+    if response.status() == 304 {
+        return Ok(Fetched::Unchanged);
+    }
+    let tag = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let (etag, modified) = (tag("etag"), tag("last-modified"));
+    let text = response.body_mut().with_config().limit(MAX_CALENDAR).read_to_string().map_err(|e| match e {
+        ureq::Error::BodyExceedsLimit(_) => "The calendar is larger than 20 MB.".to_string(),
+        _ => "The download was cut short, or is not text.".to_string(),
+    })?;
+    if !text.to_ascii_uppercase().contains("BEGIN:VCALENDAR") {
+        return Err("The link does not lead to a calendar (an .ics file).".into());
+    }
+    Ok(Fetched::Calendar { text, etag, modified })
 }
 
 #[cfg(test)]
@@ -128,6 +187,10 @@ mod tests {
         assert!(picture("https://127.0.0.1/a.jpg").is_err());
         assert!(picture("https://[::1]/a.jpg").is_err());
         assert!(picture("https://localhost/a.jpg").is_err());
+        assert!(calendar("http://example.com/a.ics", "", "").is_err());
+        assert!(calendar("webcal://127.0.0.1/a.ics", "", "").is_err());
+        assert_eq!(calendar_url("webcal://example.com/c.ics"), "https://example.com/c.ics");
+        assert_eq!(calendar_url(" https://example.com/c.ics "), "https://example.com/c.ics");
     }
 
     #[test]

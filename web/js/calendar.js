@@ -54,6 +54,7 @@ export const cal = {
   view: localStorage.getItem('davit.cal.view') || (innerWidth < 760 ? 'agenda' : 'week'),
   date: parseDay(ymd(new Date())),
   items: [],
+  subs: [],
   agendaDays: 30,
   hidden: new Set(JSON.parse(localStorage.getItem('davit.cal.hidden') || '[]')),
 };
@@ -98,7 +99,9 @@ function saveHidden() {
 }
 
 export async function loadCalendars() {
-  cal.calendars = (await get('/calendars')).calendars;
+  const [own, subs] = await Promise.all([get('/calendars'), get('/subscriptions')]);
+  cal.calendars = own.calendars;
+  cal.subs = subs.subscriptions;
   return cal.calendars;
 }
 
@@ -117,7 +120,15 @@ async function loadItems() {
   const [from, to] = range();
   const data = await get(`/events?from=${ymd(from)}&to=${ymd(to)}&tz=${encodeURIComponent(TZ)}`);
   const byId = new Map(cal.calendars.map((c) => [c.id, c]));
+  const subs = new Map(cal.subs.map((s) => [s.id, s]));
   const items = data.events.map((e) => {
+    if (e.subId) {
+      const feed = subs.get(e.subId) || { name: 'Subscribed calendar', color: '' };
+      return {
+        ...e, kind: 'subscribed', key: `s${e.id}|${e.at || ''}`, calendar: feed, calId: `s${e.subId}`, color: colorOf(feed), ownColor: '',
+        s: parseLocal(e.start), e: e.allDay ? addDays(parseDay(e.end), 1) : parseLocal(e.end),
+      };
+    }
     const calendar = byId.get(e.calId);
     const color = e.color && CSS.supports('color', e.color) ? hexOf(e.color) : colorOf(calendar);
     return {
@@ -175,7 +186,7 @@ export async function showCalendar(main, route) {
 }
 
 export async function refreshCalendar() {
-  if (!mainEl || !mainEl.classList.contains('calendar-view')) return;
+  if (!mainEl || !mainEl.classList.contains('calendar-view')) { try { await loadCalendars(); } catch { /* shown where it is used */ } return; }
   const scroll = mainEl.querySelector('.tg-scroll');
   const top = scroll ? scroll.scrollTop : null;
   try { await loadCalendars(); await loadItems(); } catch { return; }
@@ -593,6 +604,7 @@ async function openCard(it, anchor) {
     pop.querySelector('.swatch').style.background = it.color;
     return;
   }
+  if (it.kind === 'subscribed') return subscribedCard(it, anchor);
   let data;
   try { data = await get(`/events/${it.id}?tz=${encodeURIComponent(TZ)}${it.at ? `&at=${encodeURIComponent(it.at)}` : ''}`); } catch (e) { return showError(e); }
   const v = data.event;
@@ -615,6 +627,42 @@ async function openCard(it, anchor) {
   pop.querySelector('.swatch').style.background = it.color;
 }
 
+// A subscribed calendar's event: shown, not changed; it can be copied.
+async function subscribedCard(it, anchor) {
+  let data;
+  try { data = await get(`/subscribed/${it.id}?tz=${encodeURIComponent(TZ)}${it.at ? `&at=${encodeURIComponent(it.at)}` : ''}`); } catch (e) { return showError(e); }
+  const v = data.event;
+  const card = h('div', { class: 'card-ev' }, prefs.pictures() ? scene(it.theme) : null,
+    h('div', { class: 'card-tools' }, iconButton('copy', 'Copy to my calendar', () => copyToMine(it)), iconButton('x', 'Close', closePopover)),
+    h('div', { class: 'card-row' }, h('span', { class: 'swatch' }),
+      h('div', {}, h('h2', {}, v.title || '(No title)'), h('p', {}, whenLine(it)), data.repeats ? h('p', { class: 'sub' }, describeRepeat(v.repeat, parseLocal(v.start))) : null)),
+    v.location ? h('div', { class: 'card-row' }, icon('pin'), h('span', {}, v.location)) : null,
+    v.url ? h('div', { class: 'card-row' }, icon('link'), h('a', { href: v.url, target: '_blank', rel: 'noreferrer noopener' }, v.url)) : null,
+    v.description ? h('div', { class: 'card-row' }, icon('note'), h('p', { class: 'desc' }, v.description)) : null,
+    h('div', { class: 'card-row' }, icon('link'), h('span', {}, `From ${it.calendar.name}`, h('span', { class: 'sub' }, ' · subscribed, read only'))));
+  popover(anchor, card, { wide: true });
+  pop.querySelector('.swatch').style.background = it.color;
+}
+
+async function copyToMine(it) {
+  closePopover();
+  let target = cal.calendars[0];
+  if (cal.calendars.length > 1) {
+    const pick = h('select', { class: 'input' }, cal.calendars.map((c) => h('option', { value: c.id }, c.name)));
+    const chosen = await new Promise((resolve) => {
+      let answer = null;
+      dialog({ title: 'Copy to my calendar', body: h('label', { class: 'field' }, h('span', {}, 'Calendar'), pick), onclose: () => resolve(answer), actions: [{ label: 'Cancel' }, { label: 'Copy', kind: 'primary', run: () => { answer = Number(pick.value); } }] });
+    });
+    if (!chosen) return;
+    target = cal.calendars.find((c) => c.id === chosen);
+  }
+  try {
+    const r = await post(`/subscribed/${it.id}/copy`, { calId: target.id });
+    await refreshCalendar();
+    toast(`Copied to ${target.name}.`, { action: { label: 'Open', run: () => go(`#/calendar/edit/${r.id}`) } });
+  } catch (e) { showError(e); }
+}
+
 // ----------------------------------------------------------- right click
 
 const ANSWERS = [['accepted', 'Yes'], ['declined', 'No'], ['tentative', 'Maybe']];
@@ -624,6 +672,11 @@ function eventMenu(ev, it) {
   ev.stopPropagation();
   closePopover();
   const at = { getBoundingClientRect: () => ({ left: ev.clientX, right: ev.clientX, top: ev.clientY, bottom: ev.clientY }) };
+  if (it.kind === 'subscribed') {
+    menu(at, [{ node: h('div', { class: 'menu-title' }, it.title || '(No title)') }, { node: h('div', { class: 'menu-sub' }, `From ${it.calendar.name}, read only`) },
+      { label: 'Copy to my calendar', icon: 'copy', run: () => copyToMine(it) }]);
+    return;
+  }
   if (it.kind !== 'event') {
     menu(at, [{ node: h('div', { class: 'menu-title' }, it.title) }, { label: 'Open contact', icon: 'user', run: () => go(`#/c/${it.contactId}`) }]);
     return;
@@ -869,7 +922,23 @@ export function renderCalendarSide(side) {
     }, 'nav-more');
     add(side, h('label', { class: 'cal-item' }, box, h('span', { class: 'nav-label' }, c.name), more));
   }
-  add(side, h('div', { class: 'nav-head' }, 'Other'));
+  add(side, h('div', { class: 'nav-head' }, 'Other calendars', iconButton('plus', 'Subscribe by address', () => subscribeDialog())));
+  for (const s of cal.subs) {
+    const key = `s${s.id}`;
+    const box = h('input', { type: 'checkbox', checked: !cal.hidden.has(key), 'aria-label': `Show ${s.name}` });
+    box.style.accentColor = colorOf(s);
+    box.onchange = () => { if (box.checked) cal.hidden.delete(key); else cal.hidden.add(key); saveHidden(); refreshCalendar(); };
+    const more = iconButton('more', `Options for ${s.name}`, (ev) => {
+      ev.preventDefault();
+      menu(ev.currentTarget, [
+        { label: 'Refresh now', icon: 'sync', run: () => refreshSub(s) },
+        { label: 'Settings and colour', icon: 'settings', run: () => subSettings(s) },
+        '-',
+        { label: 'Unsubscribe', icon: 'trash', danger: true, run: () => unsubscribe(s) },
+      ]);
+    }, 'nav-more');
+    add(side, h('label', { class: 'cal-item', title: s.error ? `Last refresh failed: ${s.error}` : '' }, box, h('span', { class: 'nav-label' }, s.name), s.error ? h('span', { class: 'nav-count warn' }, '!') : null, more));
+  }
   const bday = h('input', { type: 'checkbox', checked: !cal.hidden.has('birthdays'), 'aria-label': 'Show birthdays' });
   bday.style.accentColor = BIRTHDAY_COLOR;
   bday.onchange = () => { if (bday.checked) cal.hidden.delete('birthdays'); else cal.hidden.add('birthdays'); saveHidden(); refreshCalendar(); };
@@ -933,6 +1002,95 @@ function calendarSettings(c) {
 async function deleteCalendar(c) {
   if (!await confirmDialog('Delete calendar', `Delete "${c.name}"? It must hold no events, and its trash must be empty.`, 'Delete', { danger: true })) return;
   try { await del(`/calendars/${c.id}`); cal.hidden.delete(c.id); saveHidden(); await refreshCalendar(); if (sideEl) renderCalendarSide(sideEl); } catch (e) { showError(e); }
+}
+
+// ------------------------------------------------------- subscriptions
+
+const EVERY = [[1, 'Every hour'], [3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Once a day'], [168, 'Once a week']];
+
+function colorPicker(initial) {
+  let color = initial;
+  const box = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colour' });
+  const draw = () => add(clear(box), PALETTE.map(([hex, label]) => {
+    const b = h('button', { type: 'button', class: `swatch-pick${hex === color ? ' on' : ''}`, title: label, 'aria-label': label, role: 'radio', 'aria-checked': String(hex === color), onclick: () => { color = hex; draw(); } });
+    b.style.background = hex;
+    return b;
+  }));
+  draw();
+  return { el: box, value: () => color };
+}
+
+export function subscribeDialog(after) {
+  const url = h('input', { class: 'input', type: 'url', placeholder: 'https://… or webcal://…', autocomplete: 'off', spellcheck: false });
+  const name = h('input', { class: 'input', placeholder: 'Taken from the calendar if left empty' });
+  const every = h('select', { class: 'input' }, EVERY.map(([v, l]) => h('option', { value: v, selected: v === 6 }, l)));
+  const colors = colorPicker(PALETTE[7][0]);
+  dialog({
+    title: 'Subscribe to a calendar',
+    body: [
+      h('p', {}, 'Paste the address of a calendar published on the web (an .ics or webcal:// link). Davit shows its events and keeps them up to date; it cannot change them.'),
+      h('label', { class: 'field' }, h('span', {}, 'Address'), url),
+      h('p', { class: 'hint' }, 'From Google Calendar: the calendar\'s settings → Integrate calendar → Secret address in iCal format. From Outlook: Settings → Calendar → Shared calendars → Publish a calendar → ICS link. From iCloud: share the calendar as a public calendar. The address works like a password: anyone who has it can read the calendar, so Davit keeps it private.'),
+      h('label', { class: 'field' }, h('span', {}, 'Name'), name),
+      h('div', { class: 'field' }, h('span', {}, 'Colour'), colors.el),
+      h('label', { class: 'field' }, h('span', {}, 'Check for changes'), every),
+    ],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Subscribe', kind: 'primary',
+      run: async () => {
+        const r = await post('/subscriptions', { url: url.value, name: name.value, color: colors.value(), everyHours: Number(every.value) });
+        toast(`Subscribed to ${r.name}: ${r.events} event${r.events === 1 ? '' : 's'}.`);
+        await refreshCalendar();
+        if (sideEl) renderCalendarSide(sideEl);
+        if (after) after();
+      },
+    }],
+  });
+  url.focus();
+}
+
+export function subSettings(s, after) {
+  const name = h('input', { class: 'input', value: s.name });
+  const url = h('input', { class: 'input', type: 'url', value: s.url, autocomplete: 'off', spellcheck: false });
+  const every = h('select', { class: 'input' }, EVERY.map(([v, l]) => h('option', { value: v, selected: v === s.everyHours }, l)));
+  const colors = colorPicker(colorOf(s).toUpperCase());
+  dialog({
+    title: 'Subscription settings',
+    body: [h('label', { class: 'field' }, h('span', {}, 'Name'), name), h('div', { class: 'field' }, h('span', {}, 'Colour'), colors.el),
+      h('label', { class: 'field' }, h('span', {}, 'Check for changes'), every), h('label', { class: 'field' }, h('span', {}, 'Address'), url),
+      s.error ? h('p', { class: 'form-error' }, `Last refresh failed: ${s.error}`) : h('p', { class: 'hint' }, s.updated ? `Last changed ${new Date(s.updated * 1000).toLocaleString()}; checked ${new Date(s.fetched * 1000).toLocaleString()}.` : '')],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Save', kind: 'primary',
+      run: async () => {
+        await put(`/subscriptions/${s.id}`, { name: name.value, url: url.value, color: colors.value(), everyHours: Number(every.value) });
+        await refreshCalendar();
+        if (sideEl) renderCalendarSide(sideEl);
+        if (after) after();
+      },
+    }],
+  });
+}
+
+export async function refreshSub(s, after) {
+  try {
+    await post(`/subscriptions/${s.id}/refresh`, {});
+    toast(`${s.name} is up to date.`);
+  } catch (e) { showError(e); }
+  await refreshCalendar();
+  if (sideEl) renderCalendarSide(sideEl);
+  if (after) after();
+}
+
+export async function unsubscribe(s, after) {
+  if (!await confirmDialog('Unsubscribe', `Stop showing "${s.name}"? Its events disappear from Davit; the calendar itself is not touched.`, 'Unsubscribe', { danger: true })) return;
+  try {
+    await del(`/subscriptions/${s.id}`);
+    cal.hidden.delete(`s${s.id}`);
+    saveHidden();
+  } catch (e) { showError(e); }
+  await refreshCalendar();
+  if (sideEl) renderCalendarSide(sideEl);
+  if (after) after();
 }
 
 export function importDialog(target) {

@@ -289,6 +289,36 @@ async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Peri
             }
         }
     }
+    // Calendars subscribed to by web address: read-only, so marked as such.
+    for s in crate::subs::list(&conn, auth.user.id)? {
+        for stored in crate::subs::events_between(&conn, s.id, start.timestamp(), end.timestamp())? {
+            let Ok(parsed) = ical::parse(&stored.ical) else { continue };
+            let series = repeats(&parsed);
+            for o in ical::occurrences(&parsed, start, end, home) {
+                let comp = &parsed.children[o.component];
+                let (first, last) = if o.all_day {
+                    (local_day(o.start, home), local_day(o.end - Duration::seconds(1), home).max(local_day(o.start, home)))
+                } else {
+                    (event::local(o.start, home), event::local(o.end, home))
+                };
+                out.push(json!({
+                    "id": stored.event_id,
+                    "subId": s.id,
+                    "at": o.recurrence.filter(|_| series).map(stamp),
+                    "title": event::plain(comp, "SUMMARY"),
+                    "location": event::plain(comp, "LOCATION"),
+                    "allDay": o.all_day,
+                    "start": first,
+                    "end": last,
+                    "repeats": series,
+                    "status": event::plain(comp, "STATUS").to_ascii_lowercase(),
+                    "busy": !event::plain(comp, "TRANSP").eq_ignore_ascii_case("TRANSPARENT"),
+                    "color": "",
+                    "rsvp": null,
+                }));
+            }
+        }
+    }
     let dates = contact_dates(&conn, &auth.user, from, to)?;
     ok(json!({ "events": out, "dates": dates }))
 }
@@ -530,7 +560,7 @@ async fn purge_trash(AxState(state): AxState<State>, auth: Auth, Path(c): Path<i
 // ------------------------------------------------------ import and export
 
 /// Cuts a file into its `BEGIN:VCALENDAR … END:VCALENDAR` blocks.
-fn calendar_blocks(text: &str) -> Vec<&str> {
+pub(crate) fn calendar_blocks(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(start) = find_line(rest, "BEGIN:VCALENDAR") {
@@ -575,7 +605,7 @@ fn zones_named(c: &Component, out: &mut Vec<String>) {
 /// Splits one calendar file into stored objects: one per event (with its
 /// changed occurrences and the zone definitions it names). Returns them
 /// with the number of entries that are not events (tasks, notes).
-fn split_objects(root: &Component) -> (Vec<Component>, usize) {
+pub(crate) fn split_objects(root: &Component) -> (Vec<Component>, usize) {
     // A stored object may not carry METHOD, and a calendar's own name and
     // colour (`X-WR-…`) belong to the calendar, not to each event.
     let head: Vec<Prop> = root.props.iter().filter(|p| matches!(p.name.as_str(), "VERSION" | "PRODID" | "CALSCALE")).cloned().collect();

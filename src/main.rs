@@ -217,6 +217,7 @@ async fn serve() -> Result<()> {
     let addr = cfg.addr;
     let state = App::new(cfg, conn);
     tokio::spawn(backup::scheduler(state.clone()));
+    tokio::spawn(davit::subs::scheduler(state.clone()));
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("listening on {addr}"))?;
     tracing::info!("Davit {} listening on http://{addr}", env!("CARGO_PKG_VERSION"));
     davit::serve::run(listener, davit::router(state), davit::serve::Limits::default(), shutdown()).await;

@@ -875,3 +875,53 @@ async fn calendar_import_export_and_birthdays() {
     assert_eq!(s.api("DELETE", &format!("/api/calendars/{cal}"), &cookie, Value::Null).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(s.api("DELETE", &format!("/api/calendars/{work}"), &cookie, Value::Null).await.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn subscribed_calendars() {
+    let s = server();
+    let cookie = s.login().await;
+    // Only https, and never an address inside the network.
+    for url in ["http://example.com/a.ics", "https://127.0.0.1/a.ics", "webcal://10.0.0.1/a.ics", ""] {
+        let r = s.api("POST", "/api/subscriptions", &cookie, json!({ "url": url })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{url}: {}", r.body);
+    }
+    assert_eq!(s.api("GET", "/api/subscriptions", &cookie, Value::Null).await.json()["subscriptions"], json!([]));
+
+    // A feed as if fetched (the download itself is fenced off in tests).
+    let feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Family\r\nBEGIN:VEVENT\r\nUID:f1\r\nDTSTART:20261210T180000Z\r\nDTEND:20261210T200000Z\r\nSUMMARY:Recital\r\nEND:VEVENT\r\n\
+        BEGIN:VEVENT\r\nUID:f2\r\nDTSTART;VALUE=DATE:20261201\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:Bins out\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let sub = {
+        let conn = s.state.db.lock();
+        let user = davit::db::user_by_name(&conn, "ada").unwrap().unwrap().id;
+        conn.execute("INSERT INTO subscriptions(user_id, name, url, color, created) VALUES (?1, 'Family', 'https://example.com/secret.ics', '#8E24AA', 0)", [user]).unwrap();
+        let id = conn.last_insert_rowid();
+        davit::subs::store(&conn, id, feed).unwrap();
+        id
+    };
+    let list = s.api("GET", "/api/subscriptions", &cookie, Value::Null).await.json();
+    assert_eq!((list["subscriptions"][0]["name"].as_str(), list["subscriptions"][0]["everyHours"].as_i64()), (Some("Family"), Some(6)));
+    let r = s.api("GET", "/api/events?from=2026-12-01&to=2027-01-01&tz=UTC", &cookie, Value::Null).await.json();
+    let mine: Vec<String> = r["events"].as_array().unwrap().iter().filter(|e| e["subId"] == json!(sub)).map(|e| format!("{} {}", e["start"].as_str().unwrap(), e["title"].as_str().unwrap())).collect();
+    let mut mine = mine;
+    mine.sort();
+    assert_eq!(mine, vec!["2026-12-01 Bins out", "2026-12-08 Bins out", "2026-12-10T18:00 Recital", "2026-12-15 Bins out", "2026-12-22 Bins out"]);
+    let recital = r["events"].as_array().unwrap().iter().find(|e| e["title"] == json!("Recital")).unwrap().clone();
+    let card = s.api("GET", &format!("/api/subscribed/{}?tz=UTC", recital["id"]), &cookie, Value::Null).await.json();
+    assert_eq!(card["event"]["title"], json!("Recital"));
+
+    // Copied into an own calendar it becomes an ordinary, editable event.
+    let cal = s.api("GET", "/api/calendars", &cookie, Value::Null).await.json()["calendars"][0]["id"].as_i64().unwrap();
+    let copy = s.api("POST", &format!("/api/subscribed/{}/copy", recital["id"]), &cookie, json!({ "calId": cal })).await.json();
+    let own = s.api("GET", &format!("/api/events/{}", copy["id"]), &cookie, Value::Null).await.json();
+    assert_eq!(own["event"]["title"], json!("Recital"));
+    assert!(s.dav("PROPFIND", CAL, &[("Depth", "1")], "").await.body.contains(".ics"), "and syncs to phones");
+
+    // Another account sees none of it; unsubscribing removes the events.
+    s.api("POST", "/api/users", &cookie, json!({ "username": "cy", "password": "a long enough one", "confirm": PASSWORD })).await;
+    let cy = s.api("POST", "/api/login", "", json!({ "username": "cy", "password": "a long enough one" })).await.headers[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    assert_eq!(s.api("GET", &format!("/api/subscribed/{}", recital["id"]), &cy, Value::Null).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(s.api("DELETE", &format!("/api/subscriptions/{sub}"), &cy, Value::Null).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(s.api("DELETE", &format!("/api/subscriptions/{sub}"), &cookie, Value::Null).await.status, StatusCode::OK);
+    let r = s.api("GET", "/api/events?from=2026-12-01&to=2027-01-01&tz=UTC", &cookie, Value::Null).await.json();
+    assert!(r["events"].as_array().unwrap().iter().all(|e| e["subId"].is_null()));
+}

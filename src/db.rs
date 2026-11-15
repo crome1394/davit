@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::contact;
 use crate::vcard;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// Earlier versions of one card kept for the "History" list.
 const HISTORY_PER_CARD: i64 = 25;
@@ -227,6 +227,10 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 3 {
         // Calendars and events, and a first calendar for every account.
         conn.execute_batch(&format!("BEGIN;{}PRAGMA user_version = 3;COMMIT;", crate::cal::SCHEMA))?;
+    }
+    if version < 4 {
+        // Calendars subscribed to by web address.
+        conn.execute_batch(&format!("BEGIN;{}PRAGMA user_version = 4;COMMIT;", crate::subs::SCHEMA))?;
     }
     Ok(())
 }
@@ -1411,7 +1415,7 @@ mod tests {
         put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
         // Put it back the way version 1 left it.
         conn.execute_batch(
-            "DROP TABLE event_history; DROP TABLE event_trash; DROP TABLE event_tombstones; DROP TABLE events; DROP TABLE calendars;
+            "DROP TABLE sub_events; DROP TABLE subscriptions; DROP TABLE event_history; DROP TABLE event_trash; DROP TABLE event_tombstones; DROP TABLE events; DROP TABLE calendars;
              ALTER TABLE users DROP COLUMN me_uid; PRAGMA user_version = 1;",
         )
         .unwrap();

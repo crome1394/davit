@@ -130,13 +130,15 @@ export function dialog({ title, body, actions = [], wide = false, onclose = null
   for (const a of actions) {
     add(foot, button(a.label, async (ev) => {
       if (!a.run) return close();
-      ev.currentTarget.disabled = true;
+      // Kept now: the event forgets its target once the handler awaits.
+      const btn = ev.currentTarget;
+      btn.disabled = true;
       try {
         if ((await a.run(close)) !== false) close();
       } catch (e) {
         showError(e);
       } finally {
-        if (ev.currentTarget) ev.currentTarget.disabled = false;
+        btn.disabled = false;
       }
     }, { kind: a.kind || '' }));
   }

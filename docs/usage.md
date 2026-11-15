@@ -106,6 +106,12 @@ press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
   event's colour too.
 - **Settings → Calendar:** the day the week starts on, the length and
   notification of a new event, and whether event cards show pictures.
+- **Subscribed calendars:** the **+** beside **Other calendars** takes the
+  address of any calendar published on the web (`.ics` or `webcal://`):
+  for a Google calendar, its settings → Integrate calendar → Secret address
+  in iCal format; Outlook and iCloud can publish one too. Davit shows its
+  events, read-only, and checks for changes on the schedule you pick. Open
+  an event and choose the copy button to make your own copy of it.
 - **Birthdays and anniversaries** of your contacts appear by themselves,
   under **Other**. Open one for a link to the contact.
 - **Importing from Google:** Google Calendar → Settings → Import & export →

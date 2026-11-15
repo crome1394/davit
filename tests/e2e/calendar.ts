@@ -18,10 +18,13 @@ const browser = await puppeteer.launch({
   args: ["--no-sandbox"],
 });
 const p = await browser.newPage();
+// Set just before a request that is meant to be refused.
+let expected400 = false;
 await p.emulateTimezone("America/New_York");
 p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
 p.on("console", (m) => {
   const t = m.text();
+  if (expected400 && t.includes("status of 400")) { expected400 = false; return; }
   if ((m.type() === "error" || m.type() === "warning") && !t.includes("401")) { console.log("CONSOLE:", t); failed++; }
 });
 const text = (sel: string) => p.$eval(sel, (e) => e.textContent || "");
@@ -238,6 +241,22 @@ await p.waitForSelector(".menu .color-dot");
 await clickText(".menu .menu-item", "Delete");
 await sleep(900);
 check("deleting from the menu", !(await text(".tgrid")).includes("Dentist"));
+
+// ---- subscribing by address (the download is fenced off from this machine)
+await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
+await p.waitForSelector(".tg-ev");
+await p.click('.sidebar .icon-btn[title="Subscribe by address"]');
+await p.waitForSelector("dialog[open] input[type=url]");
+await p.type("dialog[open] input[type=url]", "webcal://127.0.0.1/family.ics");
+expected400 = true;
+await clickText("dialog[open] .btn", "Subscribe");
+await sleep(800);
+check("a subscription that cannot be fetched says why", (await text("#toasts")).includes("not on the public internet") && await has("dialog[open]"), await text("#toasts"));
+await shot("calendar-subscribe");
+await clickText("dialog[open] .btn", "Cancel");
+await p.goto(`${BASE}/#/settings/subscriptions`);
+await p.waitForSelector(".settings-body .card");
+check("subscriptions have a settings page", (await text(".settings-body")).includes("Subscribe by address") && await p.evaluate(() => document.body.classList.contains("app-calendar")));
 
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });

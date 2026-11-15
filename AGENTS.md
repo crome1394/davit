@@ -149,10 +149,11 @@ reason: the code is published, and the next person may expose it.
   element name, a header) is checked or escaped first.
 
 **What goes out is deliberate**
-- The server makes outbound requests in one place, `fetch::picture`, and
-  only when the signed-in owner asks to download linked photos. Never fetch
-  a URL from a card during sync or import, and never loosen its fence
-  (`https` only, public addresses only, checked at connect time).
+- The server makes outbound requests in one place, `fetch.rs`: linked
+  photos when the owner asks, and subscribed calendars when added and on
+  their schedule. Never fetch a URL from a card or event during sync or
+  import, never loosen the fence (`https` only, public addresses only,
+  checked at connect time), and never log a subscription's address.
 - Connections are capped and timed (`serve.rs`); do not go back to an
   accept loop without limits.
 

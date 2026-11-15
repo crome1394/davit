@@ -18,6 +18,7 @@ pub mod ical;
 pub mod labels;
 pub mod photo;
 pub mod serve;
+pub mod subs;
 pub mod vcard;
 pub mod web;
 pub mod xml;
