@@ -51,6 +51,12 @@ passwords are separate and keep working until revoked.
   own password again. They cannot read another account's contacts through
   the web interface. Backups hold every account, so the backup passphrase
   protects everyone's contacts.
+- **Mail passwords** (for invitations) are stored sealed with a key kept in
+  `<data>/mail.key`, never in the database, so a backup does not carry a
+  usable password. Only the administrator may point Davit at a mail server
+  inside the network. Davit reads the inbox read-only and acts only on
+  calendar messages from the guest or organiser concerned, skipping those
+  the provider's checks marked as forged.
 - **Cross-site requests** are refused: the session cookie is not sent from
   other sites, and changes need a header other sites cannot add.
 - **Request parsing**: XML with a document type declaration is refused;

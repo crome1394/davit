@@ -11,7 +11,7 @@ import { cal, loadCalendars, subscribeDialog, subSettings, refreshSub, unsubscri
 export const GROUPS = [
   ['General', [['account', 'Account', 'user'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'shield'], ['sync', 'Phone sync', 'sync']]],
   ['Contacts', [['contacts', 'Contacts', 'users'], ['books', 'Address books', 'book']]],
-  ['Calendar', [['calendar', 'Calendar', 'calendar'], ['subscriptions', 'Subscriptions', 'link']]],
+  ['Calendar', [['calendar', 'Calendar', 'calendar'], ['invitations', 'Invitations', 'mail'], ['subscriptions', 'Subscriptions', 'link']]],
   ['Administration', [['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']], true],
 ];
 // The tabs that belong to one app; the rest are shared.
@@ -556,5 +556,111 @@ async function subscriptions(redraw) {
     h('div', { class: 'card-foot' }, button('Subscribe by address', () => subscribeDialog(redraw), { kind: 'primary', icon: 'plus' })))];
 }
 
-const PAGES = { account, appearance, security, sync, contacts, books, calendar, subscriptions, people, backups, server };
+// Mail providers' settings, so most people only type their address and
+// an app password. Any other provider: "Other", and its own settings.
+const PROVIDERS = [
+  ['gmail', 'Gmail', { smtpHost: 'smtp.gmail.com', smtpPort: 587, smtpSecurity: 'starttls', imapHost: 'imap.gmail.com', imapPort: 993 },
+    'Use an app password, not your Google password: Google Account → Security → 2-Step Verification (must be on) → App passwords.'],
+  ['icloud', 'iCloud Mail', { smtpHost: 'smtp.mail.me.com', smtpPort: 587, smtpSecurity: 'starttls', imapHost: 'imap.mail.me.com', imapPort: 993 },
+    'Use an app-specific password: account.apple.com → Sign-In and Security → App-Specific Passwords.'],
+  ['yahoo', 'Yahoo Mail', { smtpHost: 'smtp.mail.yahoo.com', smtpPort: 465, smtpSecurity: 'tls', imapHost: 'imap.mail.yahoo.com', imapPort: 993 },
+    'Use an app password: Yahoo Account Security → Generate app password.'],
+  ['fastmail', 'Fastmail', { smtpHost: 'smtp.fastmail.com', smtpPort: 465, smtpSecurity: 'tls', imapHost: 'imap.fastmail.com', imapPort: 993 },
+    'Use an app password: Settings → Privacy & Security → Manage app passwords and access.'],
+  ['outlook', 'Outlook.com / Hotmail', { smtpHost: 'smtp-mail.outlook.com', smtpPort: 587, smtpSecurity: 'starttls', imapHost: 'outlook.office365.com', imapPort: 993 },
+    'Microsoft is turning off app passwords for Outlook.com. If the test below is refused, Outlook cannot be used this way; another address can.'],
+  ['other', 'Other', null, 'Your provider\'s settings for mail programs: an outgoing (SMTP) and, to read replies, an incoming (IMAP) server.'],
+];
+
+async function invitations(redraw) {
+  const [data, calendars] = await Promise.all([get('/mail'), get('/calendars')]);
+  const s = data.settings || { name: state.session.user.displayName || '', address: '', smtpHost: '', smtpPort: 587, smtpSecurity: 'starttls', imapHost: '', imapPort: 993, username: '', readReplies: true, addInvitations: true, inviteCalendar: null };
+  const guess = PROVIDERS.find(([, , p]) => p && p.smtpHost === s.smtpHost);
+  const provider = h('select', { class: 'input' }, PROVIDERS.map(([k, l]) => h('option', { value: k, selected: guess ? guess[0] === k : (data.configured ? k === 'other' : k === 'gmail') }, l)));
+  const help = h('p', { class: 'hint' });
+  const name = h('input', { class: 'input', value: s.name, placeholder: 'Your name, as guests see it' });
+  const address = h('input', { class: 'input', type: 'email', value: s.address, placeholder: 'you@example.com', autocomplete: 'email' });
+  const secret = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', placeholder: data.configured ? 'Saved; type a new one to change it' : 'App password' });
+  const smtpHost = h('input', { class: 'input', value: s.smtpHost });
+  const smtpPort = h('input', { class: 'input num', type: 'number', value: s.smtpPort });
+  const smtpSecurity = h('select', { class: 'input' }, [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'TLS (usually port 465)']].map(([v, l]) => h('option', { value: v, selected: s.smtpSecurity === v }, l)));
+  const imapHost = h('input', { class: 'input', value: s.imapHost, placeholder: 'Leave empty not to read replies' });
+  const imapPort = h('input', { class: 'input num', type: 'number', value: s.imapPort });
+  const username = h('input', { class: 'input', value: s.username, placeholder: 'Usually your address' });
+  const replies = h('input', { type: 'checkbox', checked: s.readReplies });
+  const invites = h('input', { type: 'checkbox', checked: s.addInvitations });
+  const target = h('select', { class: 'input' }, calendars.calendars.map((c) => h('option', { value: c.id, selected: c.id === s.inviteCalendar }, c.name)));
+  const servers = h('div', { class: 'server-fields' },
+    field('Outgoing server (SMTP)', h('div', { class: 'pair' }, smtpHost, smtpPort)), field('Encryption', smtpSecurity),
+    field('Incoming server (IMAP, TLS)', h('div', { class: 'pair' }, imapHost, imapPort)), field('User name', username));
+  const pick = () => {
+    const p = PROVIDERS.find(([k]) => k === provider.value);
+    help.textContent = p[3];
+    servers.hidden = !!p[2];
+    if (p[2]) {
+      smtpHost.value = p[2].smtpHost; smtpPort.value = p[2].smtpPort; smtpSecurity.value = p[2].smtpSecurity;
+      imapHost.value = p[2].imapHost; imapPort.value = p[2].imapPort;
+    }
+  };
+  provider.onchange = pick;
+  pick();
+  const status = h('div', { class: 'mail-status' });
+  if (data.configured) {
+    add(status, data.settings.checkError ? h('p', { class: 'form-error' }, `Last check of the inbox failed: ${data.settings.checkError}`)
+      : data.settings.checked ? h('p', { class: 'hint' }, `Inbox last checked ${when(data.settings.checked)}.`) : null);
+  }
+  const save = async () => {
+    try {
+      await put('/mail', {
+        name: name.value, address: address.value, secret: secret.value, username: username.value || address.value,
+        smtpHost: smtpHost.value, smtpPort: Number(smtpPort.value), smtpSecurity: smtpSecurity.value,
+        imapHost: imapHost.value, imapPort: Number(imapPort.value) || 993,
+        readReplies: replies.checked, addInvitations: invites.checked, inviteCalendar: Number(target.value) || null,
+      });
+      toast('Mail settings saved.');
+      redraw();
+    } catch (e) { showError(e); }
+  };
+  const test = async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    try {
+      const r = await post('/mail/test', {});
+      const lines = [r.sent ? `A test message went to ${address.value}.` : `Sending failed: ${r.sendError}`];
+      if (r.received !== null) lines.push(r.received ? 'Signing in to the inbox worked.' : `Reading the inbox failed: ${r.receiveError}`);
+      toast(lines.join(' '), { error: !r.sent || r.received === false, ms: 12000 });
+    } catch (e) { showError(e); }
+    b.disabled = false;
+  };
+  const check = async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    try {
+      const r = (await post('/mail/check', {})).checked;
+      toast(`Inbox checked: ${r.replies} repl${r.replies === 1 ? 'y' : 'ies'}, ${r.invitations} invitation${r.invitations === 1 ? '' : 's'}, ${r.cancellations} cancellation${r.cancellations === 1 ? '' : 's'}.`);
+      redraw();
+    } catch (e) { showError(e); }
+    b.disabled = false;
+  };
+  return [
+    card('Sending invitations',
+      h('p', { class: 'hint' }, 'Guests get invitations from your own email address, which their calendar (Gmail, Outlook, Apple and others) shows with Yes, No and Maybe. Davit sends through your provider using an app password, a password made for one program, which you can revoke at the provider at any time.'),
+      field('Email provider', provider), help,
+      field('Your name', name), field('Your address', address), field('App password', secret, 'Stored sealed with a key kept beside the database, never in backups. After restoring onto a new server, enter it again.'),
+      servers,
+      h('div', { class: 'card-foot' }, button('Save', save, { kind: 'primary' }), data.configured ? button('Send a test', test) : null)),
+    card('Replies and invitations to you',
+      h('p', { class: 'hint' }, 'With an incoming server set, Davit reads new messages in your inbox every ten minutes, without marking them read, and acts on calendar messages only: from the guest they name, or from the organiser.'),
+      h('label', { class: 'check' }, replies, h('span', {}, 'Record guests\' answers to my invitations')),
+      h('label', { class: 'check' }, invites, h('span', {}, 'Add invitations I receive to my calendar (and mark cancelled ones)')),
+      field('Add them to', target),
+      status,
+      data.configured ? h('div', { class: 'card-foot' }, button('Check now', check), button('Remove mail settings', async () => {
+        if (!await confirmDialog('Remove mail settings', 'Davit will stop sending invitations and reading replies. Events and guests stay as they are.', 'Remove', { danger: true })) return;
+        try { await del('/mail'); redraw(); } catch (e) { showError(e); }
+      }, { kind: 'text danger' })) : null),
+  ];
+}
+
+const PAGES = { account, appearance, security, sync, contacts, books, calendar, invitations, subscriptions, people, backups, server };
 

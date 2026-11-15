@@ -42,6 +42,17 @@ pub struct Repeat {
     pub rule: String,
 }
 
+/// Someone invited to an event.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Guest {
+    pub email: String,
+    pub name: String,
+    /// `needs-action`, `accepted`, `declined` or `tentative`; set by the
+    /// guest's answer, not by the form.
+    pub status: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct View {
@@ -67,6 +78,9 @@ pub struct View {
     /// The event's own colour, a CSS colour name as RFC 7986 asks (phones
     /// show it too); empty for the calendar's colour.
     pub color: String,
+    pub guests: Vec<Guest>,
+    /// The organiser's address (read only: set by the server).
+    pub organizer: String,
 }
 
 const LOCAL: &str = "%Y-%m-%dT%H:%M";
@@ -220,6 +234,15 @@ pub fn view(event: &Component, home: Tz) -> View {
         },
         repeat: event.get("RRULE").map(|p| read_repeat(&p.value)),
         color: event.text("COLOR").trim().to_ascii_lowercase(),
+        organizer: event.get("ORGANIZER").map(address).unwrap_or_default(),
+        guests: {
+            let org = event.get("ORGANIZER").map(address);
+            event
+                .all("ATTENDEE")
+                .filter(|a| Some(address(a)) != org)
+                .map(|a| Guest { email: address(a), name: a.param("CN").and_then(|p| p.values.first()).cloned().unwrap_or_default(), status: partstat(a) })
+                .collect()
+        },
         reminders: event.children_named("VALARM").filter_map(reminder_minutes).collect(),
         ..View::default()
     };
@@ -361,6 +384,29 @@ fn apply_to(event: &mut Component, home: Tz, new: &View, with_repeat: bool) -> R
             return Err("Choose the colour from the list.".into());
         }
         set_text(event, "COLOR", &color);
+    }
+    let emails = |g: &[Guest]| {
+        let mut v: Vec<String> = g.iter().map(|x| x.email.trim().to_ascii_lowercase()).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    if emails(&old.guests) != emails(&new.guests) {
+        let wanted = emails(&new.guests);
+        if let Some(bad) = wanted.iter().find(|w| !(w.len() <= 254 && w.contains('@') && !w.contains(char::is_whitespace))) {
+            return Err(format!("{bad} is not an email address."));
+        }
+        let org = event.get("ORGANIZER").map(address);
+        // Guests no longer wanted go; those still wanted keep their line
+        // (and their answer); new ones are added.
+        event.props.retain(|p| p.name != "ATTENDEE" || Some(address(p)) == org || wanted.contains(&address(p)));
+        let have: Vec<String> = event.all("ATTENDEE").map(address).collect();
+        for g in &new.guests {
+            let email = g.email.trim().to_ascii_lowercase();
+            if !have.contains(&email) && !event.all("ATTENDEE").any(|a| address(a) == email) {
+                event.props.push(crate::itip::attendee(&email, &g.name));
+            }
+        }
     }
     if old.busy != new.busy {
         set_text(event, "TRANSP", if new.busy { "OPAQUE" } else { "TRANSPARENT" });
@@ -563,6 +609,12 @@ pub fn split_at(calendar: &mut Component, home: Tz, due: DateTime<Utc>, new: &Vi
     object.children.extend(calendar.children.iter().filter(|c| c.name == "VTIMEZONE").cloned());
     object.children.push(next);
     Ok(object)
+}
+
+/// The `RECURRENCE-ID` that names the occurrence due at `due`.
+pub fn occurrence_id(calendar: &Component, home: Tz, due: DateTime<Utc>) -> Option<Prop> {
+    let start = calendar.children.get(main_index(calendar)?)?.get("DTSTART").and_then(ical::when)?;
+    Some(like_start("RECURRENCE-ID", due, start, home))
 }
 
 /// Removes one occurrence: the series skips that date from now on.
@@ -886,6 +938,24 @@ mod tests {
         assert!(cal.to_text().contains("ATTENDEE;CN=\"Lee, Sam\";PARTSTAT=ACCEPTED:mailto:Sam@Example.com"), "{}", cal.to_text());
         assert!(!set_my_status(&mut cal, &["nobody@example.com".to_string()], "declined").unwrap());
         assert!(set_my_status(&mut cal, &me, "sometimes").is_err());
+    }
+
+    #[test]
+    fn guests_are_added_and_removed_keeping_their_answers() {
+        let mut cal = ical::parse(PHONE).unwrap();
+        let mut v = view(&cal.children[0], NY);
+        assert_eq!(v.guests, vec![Guest { email: "sam@example.com".into(), name: "Lee, Sam".into(), status: "needs-action".into() }]);
+        set_my_status(&mut cal, &["sam@example.com".to_string()], "accepted").unwrap();
+        v.guests.push(Guest { email: "Kim@Example.com".into(), name: "Kim".into(), ..Guest::default() });
+        edit_all(&mut cal, NY, &v).unwrap();
+        let out = cal.to_text().replace("\r\n ", "");
+        assert!(out.contains("PARTSTAT=ACCEPTED:mailto:sam@example.com") && out.contains("ATTENDEE;CN=Kim;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:kim@example.com"), "{out}");
+        let mut v = view(&cal.children[0], NY);
+        v.guests.retain(|g| g.email != "sam@example.com");
+        edit_all(&mut cal, NY, &v).unwrap();
+        assert!(!cal.to_text().contains("sam@example.com") && cal.to_text().contains("kim@example.com"));
+        v.guests.push(Guest { email: "not an address".into(), ..Guest::default() });
+        assert!(edit_all(&mut cal, NY, &v).unwrap_err().contains("not an email address"));
     }
 
     #[test]

@@ -201,6 +201,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/backups/{name}", get(download_backup).delete(delete_backup))
         .merge(crate::calapi::routes())
         .merge(crate::subs::routes())
+        .merge(crate::mail::routes())
         .fallback(|| async { missing() })
         .layer(middleware::from_fn(csrf))
         .with_state(state)

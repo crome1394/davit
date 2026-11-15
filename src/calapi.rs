@@ -188,10 +188,13 @@ fn repeats(calendar: &Component) -> bool {
     calendar.children.iter().any(|c| is_main(c) && (c.get("RRULE").is_some() || c.get("RDATE").is_some()))
 }
 
-/// The addresses invitations to this account are sent to: those of the
-/// contact marked as the account's own.
+/// The addresses invitations to this account are sent to: its mail
+/// settings' address, and those of the contact marked as its own.
 pub(crate) fn my_addresses(conn: &Connection, user: &db::User) -> anyhow::Result<Vec<String>> {
     let mut out = Vec::new();
+    if let Some(s) = crate::mail::settings(conn, user.id)? {
+        out.push(s.address.to_ascii_lowercase());
+    }
     if let Some((id, ..)) = db::me_card(conn, user)?
         && let Some(card) = db::card(conn, user.id, id)?
         && let Ok(parsed) = vcard::parse_one(&card.vcard)
@@ -356,17 +359,103 @@ async fn get_event(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i6
 struct NewEvent {
     tz: Option<String>,
     event: event::View,
+    /// Email the guests.
+    #[serde(default)]
+    notify: bool,
+}
+
+// ------------------------------------------------------------ invitations
+
+/// Messages to send once the database work is done, through the account's
+/// mail server.
+struct Outbox {
+    settings: crate::mail::Settings,
+    secret: String,
+    mails: Vec<crate::mail::Mail>,
+}
+
+/// Makes the account the organiser of an event that has guests (with its
+/// mail address, or its own contact's) and returns that address.
+fn organize(conn: &Connection, user: &db::User, object: &mut Component) -> anyhow::Result<Option<String>> {
+    let s = crate::mail::settings(conn, user.id)?;
+    let email = match &s {
+        Some(s) => Some(s.address.clone()),
+        None => my_addresses(conn, user)?.into_iter().next(),
+    };
+    if let Some(email) = &email {
+        let name = s.as_ref().map(|s| s.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| user.display_name.clone());
+        crate::itip::organize(object, &name, email);
+    }
+    Ok(email)
+}
+
+/// Invitations for an event this account organises: a new or updated one
+/// for everyone invited now, a cancellation for those no longer invited.
+fn invitations(conn: &Connection, data: &std::path::Path, user: &db::User, before: &[(String, String)], object: &Component, home: Tz) -> anyhow::Result<Option<Outbox>> {
+    let Some((settings, secret)) = crate::mail::ready(conn, data, user.id)? else { return Ok(None) };
+    let mine = my_addresses(conn, user)?;
+    if !crate::itip::organizer(object).is_some_and(|o| mine.contains(&o)) {
+        return Ok(None);
+    }
+    let now: Vec<(String, String)> = crate::itip::guests(object).into_iter().filter(|(e, _)| !mine.contains(e)).collect();
+    let mut mails = Vec::new();
+    let calendar = crate::itip::request(object);
+    for (email, name) in &now {
+        let kind = if before.iter().any(|(e, _)| e == email) { "update" } else { "invite" };
+        let (subject, text) = crate::itip::describe(object, kind, home);
+        mails.push(crate::mail::Mail { to: email.clone(), to_name: name.clone(), subject, text, method: "REQUEST".into(), calendar: calendar.clone() });
+    }
+    let gone: Vec<&(String, String)> = before.iter().filter(|(e, _)| !now.iter().any(|(n, _)| n == e) && !mine.contains(e)).collect();
+    if !gone.is_empty() {
+        let calendar = crate::itip::cancel(object, None);
+        let (subject, text) = crate::itip::describe(object, "cancel", home);
+        for (email, name) in gone {
+            mails.push(crate::mail::Mail { to: email.clone(), to_name: name.clone(), subject: subject.clone(), text: text.clone(), method: "CANCEL".into(), calendar: calendar.clone() });
+        }
+    }
+    Ok((!mails.is_empty()).then_some(Outbox { settings, secret, mails }))
+}
+
+/// Cancellations for everyone invited to an event (or one occurrence).
+fn cancellations(conn: &Connection, data: &std::path::Path, user: &db::User, object: &Component, at: Option<Prop>, home: Tz) -> anyhow::Result<Option<Outbox>> {
+    let Some((settings, secret)) = crate::mail::ready(conn, data, user.id)? else { return Ok(None) };
+    let mine = my_addresses(conn, user)?;
+    if !crate::itip::organizer(object).is_some_and(|o| mine.contains(&o)) {
+        return Ok(None);
+    }
+    let calendar = crate::itip::cancel(object, at);
+    let (subject, text) = crate::itip::describe(object, "cancel", home);
+    let mails: Vec<_> = crate::itip::guests(object)
+        .into_iter()
+        .filter(|(e, _)| !mine.contains(e))
+        .map(|(to, to_name)| crate::mail::Mail { to, to_name, subject: subject.clone(), text: text.clone(), method: "CANCEL".into(), calendar: calendar.clone() })
+        .collect();
+    Ok((!mails.is_empty()).then_some(Outbox { settings, secret, mails }))
+}
+
+/// Sends what is in the outbox, with no lock held, and says how it went.
+async fn deliver(outbox: Option<Outbox>) -> Value {
+    let Some(o) = outbox else { return Value::Null };
+    let results = tokio::task::spawn_blocking(move || crate::mail::send(&o.settings, &o.secret, &o.mails)).await.unwrap_or_default();
+    let failed: Vec<Value> = results.iter().filter_map(|(to, r)| r.as_ref().err().map(|e| json!({ "to": to, "error": e }))).collect();
+    json!({ "sent": results.len() - failed.len(), "failed": failed })
 }
 
 async fn create_event(AxState(state): AxState<State>, auth: Auth, Path(c): Path<i64>, Json(body): Json<NewEvent>) -> R {
     let home = zone(body.tz.as_deref());
-    let object = event::create(&body.event, home).map_err(|e| bad(&e))?;
+    let mut object = event::create(&body.event, home).map_err(|e| bad(&e))?;
     let uid = object.children[0].text("UID");
-    let conn = state.db.lock();
-    let calendar = calendar_of(&conn, &auth, c)?;
-    let href = cal::href_for(&conn, calendar.id, &uid)?;
-    let put = cal::put_event(&conn, calendar.id, &href, &object.to_text(), "web").map_err(put_err)?;
-    ok(json!({ "id": put.id, "etag": put.etag }))
+    let (put, outbox) = {
+        let conn = state.db.lock();
+        let calendar = calendar_of(&conn, &auth, c)?;
+        organize(&conn, &auth.user, &mut object)?;
+        let href = cal::href_for(&conn, calendar.id, &uid)?;
+        let put = cal::put_event(&conn, calendar.id, &href, &object.to_text(), "web").map_err(put_err)?;
+        let outbox = if body.notify { invitations(&conn, &state.cfg.data, &auth.user, &[], &object, home).map_err(|e| crate::mail::as_api(&e))? } else { None };
+        (put, outbox)
+    };
+    let mailed = deliver(outbox).await;
+    ok(json!({ "id": put.id, "etag": put.etag, "mailed": mailed }))
 }
 
 #[derive(Deserialize)]
@@ -381,6 +470,9 @@ struct Change {
     #[serde(rename = "calId")]
     cal_id: Option<i64>,
     event: Option<event::View>,
+    /// Email the guests.
+    #[serde(default)]
+    notify: bool,
 }
 
 fn clock(text: &str) -> Option<NaiveDateTime> {
@@ -406,56 +498,77 @@ fn rebase(series: &event::View, shown: &event::View, new: &event::View) -> event
 async fn update_event(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i64>, Json(body): Json<Change>) -> R {
     let home = zone(body.tz.as_deref());
     let at = moment(body.at.as_deref())?;
-    let conn = state.db.lock();
-    let stored = event_of(&conn, &auth, id)?;
-    if !body.etag.is_empty() && body.etag != stored.etag {
-        return Err(changed_elsewhere());
-    }
-    let target = match body.cal_id {
-        Some(c) if c != stored.cal_id => Some(calendar_of(&conn, &auth, c)?),
-        _ => None,
+    let (out, outbox) = {
+        let conn = state.db.lock();
+        let stored = event_of(&conn, &auth, id)?;
+        if !body.etag.is_empty() && body.etag != stored.etag {
+            return Err(changed_elsewhere());
+        }
+        let target = match body.cal_id {
+            Some(c) if c != stored.cal_id => Some(calendar_of(&conn, &auth, c)?),
+            _ => None,
+        };
+        let mut parsed = parse_stored(&stored)?;
+        let before = crate::itip::guests(&parsed);
+        let series = repeats(&parsed);
+        let scope = if series && at.is_some() { body.scope.as_str() } else { "all" };
+        if target.is_some() && scope != "all" {
+            return Err(bad("Only the whole series can move to another calendar."));
+        }
+        let mut split_off: Option<Component> = None;
+        let result = db::atomic(&conn, || -> Result<(i64, String), ApiError> {
+            let mut id_out = stored.id;
+            if let Some(form) = &body.event {
+                match (scope, at) {
+                    ("one", Some(due)) => event::edit_one(&mut parsed, home, due, form).map_err(|e| bad(&e))?,
+                    ("following", Some(due)) if !is_first(&parsed, home, due) => {
+                        let mut next = event::split_at(&mut parsed, home, due, form).map_err(|e| bad(&e))?;
+                        organize(&conn, &auth.user, &mut next)?;
+                        let uid = next.children.iter().find(|c| c.name == "VEVENT").map(|c| c.text("UID")).unwrap_or_default();
+                        let href = cal::href_for(&conn, stored.cal_id, &uid)?;
+                        id_out = cal::put_event(&conn, stored.cal_id, &href, &next.to_text(), "web").map_err(put_err)?.id;
+                        split_off = Some(next);
+                    }
+                    (_, due) => {
+                        let form = match due {
+                            Some(due) => {
+                                let series_view = event::view_at(&parsed, home, None).ok_or_else(|| bad("That event cannot be read."))?;
+                                let shown = event::view_at(&parsed, home, Some(due)).ok_or_else(|| bad("That event cannot be read."))?;
+                                rebase(&series_view, &shown, form)
+                            }
+                            None => form.clone(),
+                        };
+                        event::edit_all(&mut parsed, home, &form).map_err(|e| bad(&e))?;
+                    }
+                }
+                organize(&conn, &auth.user, &mut parsed)?;
+                let put = cal::put_event(&conn, stored.cal_id, &stored.href, &parsed.to_text(), "web").map_err(put_err)?;
+                if id_out == stored.id {
+                    id_out = put.id;
+                }
+            }
+            if let Some(to) = &target {
+                id_out = cal::move_event(&conn, stored.cal_id, &stored.href, to.id, "web: moved").map_err(put_err)?.id;
+            }
+            let etag = cal::event(&conn, auth.user.id, id_out)?.map(|e| e.etag).unwrap_or_default();
+            Ok((id_out, etag))
+        })?;
+        let mut outbox = None;
+        if body.notify && body.event.is_some() {
+            outbox = invitations(&conn, &state.cfg.data, &auth.user, &before, &parsed, home).map_err(|e| crate::mail::as_api(&e))?;
+            if let Some(next) = &split_off
+                && let Some(more) = invitations(&conn, &state.cfg.data, &auth.user, &[], next, home).map_err(|e| crate::mail::as_api(&e))?
+            {
+                match outbox.as_mut() {
+                    Some(o) => o.mails.extend(more.mails),
+                    None => outbox = Some(more),
+                }
+            }
+        }
+        (result, outbox)
     };
-    let mut parsed = parse_stored(&stored)?;
-    let series = repeats(&parsed);
-    let scope = if series && at.is_some() { body.scope.as_str() } else { "all" };
-    if target.is_some() && scope != "all" {
-        return Err(bad("Only the whole series can move to another calendar."));
-    }
-    let result = db::atomic(&conn, || -> Result<(i64, String), ApiError> {
-        let mut id_out = stored.id;
-        if let Some(form) = &body.event {
-            match (scope, at) {
-                ("one", Some(due)) => event::edit_one(&mut parsed, home, due, form).map_err(|e| bad(&e))?,
-                ("following", Some(due)) if !is_first(&parsed, home, due) => {
-                    let next = event::split_at(&mut parsed, home, due, form).map_err(|e| bad(&e))?;
-                    let uid = next.children.iter().find(|c| c.name == "VEVENT").map(|c| c.text("UID")).unwrap_or_default();
-                    let href = cal::href_for(&conn, stored.cal_id, &uid)?;
-                    id_out = cal::put_event(&conn, stored.cal_id, &href, &next.to_text(), "web").map_err(put_err)?.id;
-                }
-                (_, due) => {
-                    let form = match due {
-                        Some(due) => {
-                            let series_view = event::view_at(&parsed, home, None).ok_or_else(|| bad("That event cannot be read."))?;
-                            let shown = event::view_at(&parsed, home, Some(due)).ok_or_else(|| bad("That event cannot be read."))?;
-                            rebase(&series_view, &shown, form)
-                        }
-                        None => form.clone(),
-                    };
-                    event::edit_all(&mut parsed, home, &form).map_err(|e| bad(&e))?;
-                }
-            }
-            let put = cal::put_event(&conn, stored.cal_id, &stored.href, &parsed.to_text(), "web").map_err(put_err)?;
-            if id_out == stored.id {
-                id_out = put.id;
-            }
-        }
-        if let Some(to) = &target {
-            id_out = cal::move_event(&conn, stored.cal_id, &stored.href, to.id, "web: moved").map_err(put_err)?.id;
-        }
-        let etag = cal::event(&conn, auth.user.id, id_out)?.map(|e| e.etag).unwrap_or_default();
-        Ok((id_out, etag))
-    })?;
-    ok(json!({ "id": result.0, "etag": result.1 }))
+    let mailed = deliver(outbox).await;
+    ok(json!({ "id": out.0, "etag": out.1, "mailed": mailed }))
 }
 
 /// Whether `due` is the series' first occurrence (then "this and
@@ -473,28 +586,46 @@ fn is_first(calendar: &Component, home: Tz, due: DateTime<Utc>) -> bool {
 async fn delete_event(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i64>, Json(body): Json<Change>) -> R {
     let home = zone(body.tz.as_deref());
     let at = moment(body.at.as_deref())?;
-    let conn = state.db.lock();
-    let stored = event_of(&conn, &auth, id)?;
-    if !body.etag.is_empty() && body.etag != stored.etag {
-        return Err(changed_elsewhere());
-    }
-    let mut parsed = parse_stored(&stored)?;
-    let scope = if repeats(&parsed) && at.is_some() { body.scope.as_str() } else { "all" };
-    let whole = match (scope, at) {
-        ("one", Some(due)) => {
-            event::remove_one(&mut parsed, home, due).map_err(|e| bad(&e))?;
-            false
+    let (reply, outbox) = {
+        let conn = state.db.lock();
+        let stored = event_of(&conn, &auth, id)?;
+        if !body.etag.is_empty() && body.etag != stored.etag {
+            return Err(changed_elsewhere());
         }
-        ("following", Some(due)) => !event::remove_following(&mut parsed, home, due).map_err(|e| bad(&e))?,
-        _ => true,
+        let mut parsed = parse_stored(&stored)?;
+        let original = parsed.clone();
+        let scope = if repeats(&parsed) && at.is_some() { body.scope.as_str() } else { "all" };
+        let whole = match (scope, at) {
+            ("one", Some(due)) => {
+                event::remove_one(&mut parsed, home, due).map_err(|e| bad(&e))?;
+                false
+            }
+            ("following", Some(due)) => !event::remove_following(&mut parsed, home, due).map_err(|e| bad(&e))?,
+            _ => true,
+        };
+        let trash = if whole {
+            cal::delete_event(&conn, stored.cal_id, &stored.href, "web")?
+        } else {
+            cal::put_event(&conn, stored.cal_id, &stored.href, &parsed.to_text(), "web").map_err(put_err)?;
+            None
+        };
+        let outbox = if body.notify {
+            let mapped = |e: anyhow::Error| crate::mail::as_api(&e);
+            match (scope, at) {
+                ("one", Some(due)) => cancellations(&conn, &state.cfg.data, &auth.user, &original, event::occurrence_id(&original, home, due), home).map_err(mapped)?,
+                // The series now ends earlier: guests get the shortened one.
+                ("following", Some(_)) if !whole => invitations(&conn, &state.cfg.data, &auth.user, &crate::itip::guests(&parsed), &parsed, home).map_err(mapped)?,
+                _ => cancellations(&conn, &state.cfg.data, &auth.user, &original, None, home).map_err(mapped)?,
+            }
+        } else {
+            None
+        };
+        (json!({ "deleted": whole, "trashId": trash }), outbox)
     };
-    let trash = if whole {
-        cal::delete_event(&conn, stored.cal_id, &stored.href, "web")?
-    } else {
-        cal::put_event(&conn, stored.cal_id, &stored.href, &parsed.to_text(), "web").map_err(put_err)?;
-        None
-    };
-    ok(json!({ "deleted": whole, "trashId": trash }))
+    let mailed = deliver(outbox).await;
+    let mut reply = reply;
+    reply["mailed"] = mailed;
+    ok(reply)
 }
 
 #[derive(Deserialize)]
@@ -506,18 +637,33 @@ struct Answer {
 
 /// Answers an invitation: yes, no or maybe, for every occurrence.
 async fn reply(AxState(state): AxState<State>, auth: Auth, Path(id): Path<i64>, Json(body): Json<Answer>) -> R {
-    let conn = state.db.lock();
-    let stored = event_of(&conn, &auth, id)?;
-    if !body.etag.is_empty() && body.etag != stored.etag {
-        return Err(changed_elsewhere());
-    }
-    let mine = my_addresses(&conn, &auth.user)?;
-    let mut parsed = parse_stored(&stored)?;
-    if !event::set_my_status(&mut parsed, &mine, &body.answer).map_err(|e| bad(&e))? {
-        return Err(bad("You are not among this event's guests, so there is nothing to answer."));
-    }
-    let put = cal::put_event(&conn, stored.cal_id, &stored.href, &parsed.to_text(), "web: answered").map_err(put_err)?;
-    ok(json!({ "id": put.id, "etag": put.etag, "answer": body.answer }))
+    let (put, outbox) = {
+        let conn = state.db.lock();
+        let stored = event_of(&conn, &auth, id)?;
+        if !body.etag.is_empty() && body.etag != stored.etag {
+            return Err(changed_elsewhere());
+        }
+        let mine = my_addresses(&conn, &auth.user)?;
+        let mut parsed = parse_stored(&stored)?;
+        if !event::set_my_status(&mut parsed, &mine, &body.answer).map_err(|e| bad(&e))? {
+            return Err(bad("You are not among this event's guests, so there is nothing to answer."));
+        }
+        let put = cal::put_event(&conn, stored.cal_id, &stored.href, &parsed.to_text(), "web: answered").map_err(put_err)?;
+        // Tell the organiser, if mail is set up and it is someone else.
+        let mut outbox = None;
+        if let (Some((settings, secret)), Some(org)) = (crate::mail::ready(&conn, &state.cfg.data, auth.user.id).map_err(|e| crate::mail::as_api(&e))?, crate::itip::organizer(&parsed))
+            && !mine.contains(&org)
+            && let Some(me) = parsed.children.iter().flat_map(|c| c.all("ATTENDEE")).map(event::address).find(|a| mine.contains(a))
+            && let Some(calendar) = crate::itip::reply(&parsed, &me)
+        {
+            let (subject, text) = crate::itip::describe(&parsed, &format!("reply-{}", body.answer), chrono_tz::UTC);
+            let name = parsed.children.iter().flat_map(|c| c.all("ORGANIZER")).find_map(|o| o.param("CN").and_then(|p| p.values.first()).cloned()).unwrap_or_default();
+            outbox = Some(Outbox { settings, secret, mails: vec![crate::mail::Mail { to: org, to_name: name, subject, text, method: "REPLY".into(), calendar }] });
+        }
+        (put, outbox)
+    };
+    let mailed = deliver(outbox).await;
+    ok(json!({ "id": put.id, "etag": put.etag, "answer": body.answer, "mailed": mailed }))
 }
 
 // ----------------------------------------------------------------- trash

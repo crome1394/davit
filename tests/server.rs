@@ -925,3 +925,136 @@ async fn subscribed_calendars() {
     let r = s.api("GET", "/api/events?from=2026-12-01&to=2027-01-01&tz=UTC", &cookie, Value::Null).await.json();
     assert!(r["events"].as_array().unwrap().iter().all(|e| e["subId"].is_null()));
 }
+
+/// A mail server for tests: accepts everything and keeps each message.
+fn fake_smtp() -> (u16, std::sync::Arc<parking_lot::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let got = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let keep = got.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let keep = keep.clone();
+            std::thread::spawn(move || {
+                let mut out = stream.try_clone().unwrap();
+                let mut reader = BufReader::new(stream);
+                let _ = out.write_all(b"220 test ESMTP\r\n");
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let cmd = line.trim_end().to_ascii_uppercase();
+                    let answer: &[u8] = if cmd.starts_with("EHLO") {
+                        b"250-test\r\n250 AUTH PLAIN LOGIN\r\n"
+                    } else if cmd.starts_with("AUTH") {
+                        b"235 ok\r\n"
+                    } else if cmd == "DATA" {
+                        let _ = out.write_all(b"354 go\r\n");
+                        let mut msg = String::new();
+                        let mut l = String::new();
+                        while reader.read_line(&mut l).unwrap_or(0) > 0 && l != ".\r\n" {
+                            msg.push_str(&l);
+                            l.clear();
+                        }
+                        keep.lock().push(msg);
+                        b"250 queued\r\n"
+                    } else if cmd == "QUIT" {
+                        let _ = out.write_all(b"221 bye\r\n");
+                        break;
+                    } else {
+                        b"250 ok\r\n"
+                    };
+                    let _ = out.write_all(answer);
+                    line.clear();
+                }
+            });
+        }
+    });
+    (port, got)
+}
+
+/// A message as sent, with its parts' encodings undone, for searching.
+fn readable(raw: &str) -> String {
+    let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+    let mut out = format!("Subject: {}\nTo: {:?}\n", parsed.subject().unwrap_or(""), parsed.to().and_then(|t| t.first()).and_then(|a| a.address()));
+    for part in &parsed.parts {
+        out.push_str(&String::from_utf8_lossy(part.contents()).replace("\r\n ", ""));
+    }
+    out
+}
+
+#[tokio::test]
+async fn invitations_by_email() {
+    let s = server();
+    let cookie = s.login().await;
+    let (port, outbox) = fake_smtp();
+    // Mail settings; the password is never sent back.
+    let r = s.api("PUT", "/api/mail", &cookie, json!({ "name": "Ada", "address": "ada@example.com", "smtpHost": "127.0.0.1", "smtpPort": port, "smtpSecurity": "none", "secret": "app pass" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let got = s.api("GET", "/api/mail", &cookie, Value::Null).await;
+    assert!(got.json()["configured"].as_bool().unwrap() && !got.body.contains("app pass") && !got.body.contains("secret"));
+
+    // An event with a guest, sent.
+    let cal = s.api("GET", "/api/calendars", &cookie, Value::Null).await.json()["calendars"][0]["id"].as_i64().unwrap();
+    let form = json!({ "title": "Planning", "start": "2026-03-02T10:00", "end": "2026-03-02T11:00", "timezone": "UTC", "busy": true, "status": "confirmed",
+        "guests": [{ "email": "sam@example.com", "name": "Sam" }] });
+    let r = s.api("POST", &format!("/api/calendars/{cal}/events"), &cookie, json!({ "tz": "UTC", "event": form, "notify": true })).await.json();
+    assert_eq!(r["mailed"]["sent"], json!(1), "{r}");
+    let id = r["id"].as_i64().unwrap();
+    let first = readable(&outbox.lock()[0]);
+    assert!(first.contains("Subject: Invitation: Planning") && first.contains("sam@example.com") && first.contains("METHOD:REQUEST") && first.contains("ORGANIZER;CN=Ada:mailto:ada@example.com"), "{first}");
+
+    // Kim replaces Sam: Kim is invited, Sam is told it is off for them.
+    let open = s.api("GET", &format!("/api/events/{id}?tz=UTC"), &cookie, Value::Null).await.json();
+    assert_eq!(open["event"]["organizer"], json!("ada@example.com"));
+    let mut changed = open["event"].clone();
+    changed["guests"] = json!([{ "email": "kim@example.com", "name": "" }]);
+    let r = s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": "UTC", "event": changed, "notify": true })).await.json();
+    assert_eq!(r["mailed"]["sent"], json!(2), "{r}");
+    let sent: Vec<String> = outbox.lock()[1..].iter().map(|m| readable(m)).collect();
+    assert!(sent.iter().any(|m| m.contains("Invitation: Planning") && m.contains("Some(\"kim@example.com\")")), "{sent:?}");
+    assert!(sent.iter().any(|m| m.contains("Cancelled: Planning") && m.contains("Some(\"sam@example.com\")") && m.contains("METHOD:CANCEL")), "{sent:?}");
+    // Saved without sending: nothing goes out.
+    let open = s.api("GET", &format!("/api/events/{id}?tz=UTC"), &cookie, Value::Null).await.json();
+    let mut quiet = open["event"].clone();
+    quiet["location"] = json!("Room 4");
+    let r = s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": "UTC", "event": quiet })).await.json();
+    assert!(r["mailed"].is_null());
+    assert_eq!(outbox.lock().len(), 3);
+
+    // Kim's answer arrives by email; only a message from Kim counts.
+    let reply = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:UID_HERE\r\nDTSTAMP:20260101T000000Z\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:kim@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    {
+        let conn = s.state.db.lock();
+        let user = davit::db::user_by_name(&conn, "ada").unwrap().unwrap();
+        let settings = davit::mail::settings(&conn, user.id).unwrap().unwrap();
+        let uid = davit::cal::event(&conn, user.id, id).unwrap().unwrap().uid;
+        let reply = reply.replace("UID_HERE", &uid);
+        assert_eq!(davit::mail::apply(&conn, &user, &settings, "mallory@example.com", &reply).unwrap(), None);
+        assert_eq!(davit::mail::apply(&conn, &user, &settings, "kim@example.com", &reply).unwrap(), Some("reply"));
+    }
+    let open = s.api("GET", &format!("/api/events/{id}?tz=UTC"), &cookie, Value::Null).await.json();
+    assert_eq!(open["event"]["guests"][0]["status"], json!("accepted"));
+
+    // Deleting, with cancellations.
+    let r = s.api("POST", &format!("/api/events/{id}/delete"), &cookie, json!({ "tz": "UTC", "notify": true })).await.json();
+    assert_eq!(r["mailed"]["sent"], json!(1));
+    assert!(readable(outbox.lock().last().unwrap()).contains("Cancelled: Planning"));
+
+    // An invitation from someone else arrives; answering it emails them.
+    let invite = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:boss-1\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20260310T150000Z\r\nDTEND:20260310T160000Z\r\nSUMMARY:Review\r\nORGANIZER;CN=Boss:mailto:boss@example.com\r\nATTENDEE;RSVP=TRUE:mailto:ada@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    {
+        let conn = s.state.db.lock();
+        let user = davit::db::user_by_name(&conn, "ada").unwrap().unwrap();
+        let settings = davit::mail::settings(&conn, user.id).unwrap().unwrap();
+        assert_eq!(davit::mail::apply(&conn, &user, &settings, "someone@example.com", invite).unwrap(), None, "only the organiser may invite");
+        assert_eq!(davit::mail::apply(&conn, &user, &settings, "boss@example.com", invite).unwrap(), Some("invitation"));
+    }
+    let list = s.api("GET", "/api/events?from=2026-03-10&to=2026-03-11&tz=UTC", &cookie, Value::Null).await.json();
+    let review = list["events"].as_array().unwrap().iter().find(|e| e["title"] == json!("Review")).unwrap().clone();
+    assert_eq!(review["rsvp"], json!("needs-action"));
+    let before = outbox.lock().len();
+    let r = s.api("POST", &format!("/api/events/{}/reply", review["id"]), &cookie, json!({ "answer": "accepted" })).await.json();
+    assert_eq!(r["mailed"]["sent"], json!(1), "{r}");
+    let answer = readable(&outbox.lock()[before]);
+    assert!(answer.contains("Subject: Accepted: Review") && answer.contains("METHOD:REPLY") && answer.contains("PARTSTAT=ACCEPTED") && answer.contains("boss@example.com"), "{answer}");
+}

@@ -2,7 +2,8 @@
 // event, a whole event, or one occurrence of a repeating event.
 
 import { get, post, put } from './api.js';
-import { h, add, clear, icon, iconButton, button, menu, closeMenu, toast, showError, confirmDialog } from './dom.js';
+import { state as app, loadContacts } from './app.js';
+import { h, add, clear, icon, iconButton, button, menu, closeMenu, toast, showError, confirmDialog, dialog } from './dom.js';
 import { go } from './app.js';
 import { TZ, cal, loadCalendars, colorOf, askScope, describeRepeat, calendarHome, parseDay, parseLocal, fmtLocal, ymd, addDays, reminderText, EVENT_COLORS, hexOf, prefs } from './calendar.js';
 import { themeOf, scene } from './themes.js';
@@ -68,7 +69,7 @@ export async function showEventEditor(main, route) {
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1);
     v = draft || { title: '', allDay: false, start: fmtLocal(start), end: fmtLocal(new Date(start.getTime() + prefs.length() * 60000)), timezone: TZ, reminders: prefs.reminder() < 0 ? [] : [prefs.reminder()], busy: true, status: 'confirmed' };
-    v = { location: '', description: '', url: '', repeat: null, color: '', ...v };
+    v = { location: '', description: '', url: '', repeat: null, color: '', guests: [], organizer: '', ...v };
     calId = (draft && draft.calId) || (cal.calendars.find((c) => !cal.hidden.has(c.id)) || cal.calendars[0]).id;
   }
   const original = JSON.parse(JSON.stringify(v));
@@ -182,6 +183,44 @@ export async function showEventEditor(main, route) {
   };
   calPick.onchange = paintDot;
   paintDot();
+  // ---- guests
+  let guests = (v.guests || []).map((g) => ({ ...g }));
+  const mail = await get('/mail').catch(() => ({ configured: false }));
+  const myAddress = mail.settings ? mail.settings.address : '';
+  const mine = mail.mine || [];
+  const organising = !v.organizer || mine.includes(v.organizer) || !route.id;
+  if (!app.loaded) { try { await loadContacts({ quiet: true }); } catch { /* no suggestions then */ } }
+  const known = h('datalist', { id: 'guest-suggestions' });
+  for (const c of app.contacts) for (const e of c.emails) add(known, h('option', { value: e }, c.name));
+  const guestIn = h('input', { class: 'input', type: 'email', placeholder: 'Add guests by email', list: 'guest-suggestions', 'aria-label': 'Add guest', autocomplete: 'off' });
+  const guestList = h('div', { class: 'guest-list' });
+  const STATUS = { accepted: ['check', 'Going'], declined: ['x', 'Not going'], tentative: ['clock', 'Maybe'], 'needs-action': ['mail', 'Invited'] };
+  const drawGuests = () => add(clear(guestList), guests.map((g, i) => {
+    const contact = app.contacts.find((c) => c.emails.some((e) => e.toLowerCase() === g.email.toLowerCase()));
+    const [ic, label] = STATUS[g.status || 'needs-action'] || STATUS['needs-action'];
+    return h('div', { class: `guest s-${g.status || 'needs-action'}` }, h('span', { class: 'guest-ic', title: label }, icon(ic)),
+      h('span', { class: 'guest-name' }, g.name || (contact && contact.name) || g.email, (g.name || contact) ? h('span', { class: 'sub' }, ` ${g.email}`) : null),
+      h('span', { class: 'sub' }, g.status && g.status !== 'needs-action' ? label : ''),
+      organising ? iconButton('x', `Remove ${g.email}`, () => { guests.splice(i, 1); drawGuests(); }) : null);
+  }), v.organizer && !organising ? h('p', { class: 'hint' }, `Organised by ${v.organizer}.`) : null);
+  const addGuest = () => {
+    for (const raw of guestIn.value.split(/[,;\s]+/)) {
+      const email = raw.trim().toLowerCase();
+      if (!email) continue;
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast(`${email} is not an email address.`, { error: true }); continue; }
+      if (guests.some((g) => g.email.toLowerCase() === email) || email === myAddress || mine.includes(email)) continue;
+      const contact = app.contacts.find((c) => c.emails.some((e) => e.toLowerCase() === email));
+      guests.push({ email, name: contact ? contact.name : '', status: 'needs-action' });
+    }
+    guestIn.value = '';
+    drawGuests();
+  };
+  guestIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ',') { ev.preventDefault(); addGuest(); } });
+  guestIn.addEventListener('change', () => { if (guestIn.value.includes('@')) addGuest(); });
+  drawGuests();
+  const guestBox = h('div', { class: 'guests' }, organising ? h('div', { class: 'guest-add' }, guestIn, button('Add', addGuest, { kind: 'text' })) : null, known, guestList,
+    organising && !mail.configured ? h('p', { class: 'hint' }, 'To email invitations, set up your address under ', h('a', { href: '#/settings/invitations' }, 'Settings → Invitations'), '.') : null);
+
   const busy = h('select', { class: 'input', 'aria-label': 'Show as' }, h('option', { value: 'busy', selected: v.busy }, 'Busy'), h('option', { value: 'free', selected: !v.busy }, 'Free'));
   const status = h('select', { class: 'input', 'aria-label': 'Status' }, [['confirmed', 'Confirmed'], ['tentative', 'Tentative'], ['cancelled', 'Cancelled']].map(([k, l]) => h('option', { value: k, selected: v.status === k }, l)));
 
@@ -206,6 +245,7 @@ export async function showEventEditor(main, route) {
       busy: busy.value === 'busy',
       status: status.value,
       color,
+      guests: guests.map(({ email, name }) => ({ email, name, status: '' })),
     };
   };
   const onStart = () => {
@@ -247,14 +287,37 @@ export async function showEventEditor(main, route) {
 
   // ---- saving
   const back = () => go(calendarHome());
+  // Whether to email the guests: asked when there are any (or some were
+  // removed) and mail is set up.
+  const askNotify = async (form, verb = 'save') => {
+    const before = (original.guests || []).map((g) => g.email);
+    const now = (form.guests || []).map((g) => g.email);
+    if (!organising || !mail.configured || (!now.length && !before.length)) return false;
+    return new Promise((resolve) => {
+      let answer = null;
+      dialog({
+        title: verb === 'delete' ? 'Tell the guests?' : 'Email the guests?',
+        body: h('p', {}, verb === 'delete' ? 'Send a cancellation to everyone invited?' : now.some((g) => !before.includes(g)) && before.length ? 'Send the invitation to new guests and the update to the others?' : before.length ? 'Send the update to the guests?' : 'Send the invitation to the guests?'),
+        onclose: () => resolve(answer),
+        actions: [{ label: 'Cancel' }, { label: 'Don\'t send', run: () => { answer = false; } }, { label: 'Send', kind: 'primary', run: () => { answer = true; } }],
+      });
+    });
+  };
+  const mailedToast = (r, what) => {
+    if (!r || !r.mailed) return toast(what);
+    const failed = r.mailed.failed || [];
+    toast(`${what} ${r.mailed.sent ? `Emailed ${r.mailed.sent} guest${r.mailed.sent === 1 ? '' : 's'}.` : ''}${failed.length ? ` Not sent to ${failed.map((f) => `${f.to} (${f.error})`).join(', ')}.` : ''}`, { error: failed.length > 0, ms: failed.length ? 15000 : 6000 });
+  };
   const save = async () => {
     const form = value();
     const target = Number(calPick.value);
     try {
       if (!route.id) {
-        await post(`/calendars/${target}/events`, { tz: TZ, event: form });
+        const notify = await askNotify(form);
+        if (notify === null) return;
+        const r = await post(`/calendars/${target}/events`, { tz: TZ, event: form, notify });
         initial = '';
-        toast('Event saved.');
+        mailedToast(r, 'Event saved.');
         go(`#/calendar/${cal.view}/${form.start.slice(0, 10)}`);
         return;
       }
@@ -265,9 +328,11 @@ export async function showEventEditor(main, route) {
         scope = await askScope('Edit', { allowOne: !ruleChanged && !moved, allowFollowing: !moved });
         if (!scope) return;
       }
-      await put(`/events/${route.id}`, { etag: data.etag, tz: TZ, scope, at: at || null, calId: target, event: form });
+      const notify = await askNotify(form);
+      if (notify === null) return;
+      const r = await put(`/events/${route.id}`, { etag: data.etag, tz: TZ, scope, at: at || null, calId: target, event: form, notify });
       initial = '';
-      toast('Event saved.');
+      mailedToast(r, 'Event saved.');
       back();
     } catch (e) {
       if (e.data && e.data.conflict) toast(e.message, { error: true, action: { label: 'Reload', run: () => { initial = ''; showEventEditor(main, route); } } });
@@ -280,10 +345,12 @@ export async function showEventEditor(main, route) {
       scope = await askScope('Delete');
       if (!scope) return;
     } else if (!await confirmDialog('Delete event', `Delete "${original.title || '(No title)'}"? It waits in the calendar's trash.`, 'Delete', { danger: true })) return;
+    const notify = (original.guests || []).length ? await askNotify({ guests: [] }, 'delete') : false;
+    if (notify === null) return;
     try {
-      await post(`/events/${route.id}/delete`, { etag: data.etag, tz: TZ, scope, at: at || null });
+      const r = await post(`/events/${route.id}/delete`, { etag: data.etag, tz: TZ, scope, at: at || null, notify });
       initial = '';
-      toast('Event deleted.');
+      mailedToast(r, 'Event deleted.');
       back();
     } catch (e) { showError(e); }
   };
@@ -298,6 +365,7 @@ export async function showEventEditor(main, route) {
     banner,
     h('form', { class: 'ev-form', onsubmit: (ev) => { ev.preventDefault(); save(); } },
       titleIn, timeBox,
+      h('div', { class: 'ev-section top' }, icon('users'), guestBox),
       h('div', { class: 'ev-section' }, icon('pin'), location),
       h('div', { class: 'ev-section' }, icon('link'), url),
       h('div', { class: 'ev-section' }, icon('bell'), remBox),

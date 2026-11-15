@@ -118,6 +118,28 @@ press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
   Export, unzip the download, then a calendar's ⋮ → **Import events** with
   one of the `.ics` files. Importing twice changes nothing.
 
+### Invitations
+
+Set up your address once under **Settings → Invitations**: choose your
+provider (Gmail, iCloud, Yahoo, Fastmail, Outlook.com, or **Other** with its
+SMTP and IMAP settings), and paste an **app password** made for Davit at your
+provider. **Send a test** checks both directions.
+
+- **Inviting:** add guests in the editor (suggestions come from your
+  contacts). When you save, Davit asks whether to email them; they get an
+  invitation their calendar shows with Yes, No and Maybe. Changing the
+  event sends an update; removing a guest or deleting the event sends a
+  cancellation.
+- **Answers:** with an incoming server set, Davit reads new messages every
+  ten minutes (without marking them read) and records each guest's answer.
+  The event's card shows who is going.
+- **Invitations to you** arrive in your calendar (choose which) with Yes,
+  No and Maybe on the card and in the right-click menu; answering emails
+  the organiser. Cancellations strike the event through.
+
+Davit acts only on calendar messages, only from the guest a reply names or
+from the organiser, and ignores any your provider marked as forged.
+
 Events about birthdays, anniversaries, flights, trips, meals, workouts,
 appointments and parties get a small animated picture on their card, chosen
 from the title. Anyone whose system asks for reduced motion sees it still.

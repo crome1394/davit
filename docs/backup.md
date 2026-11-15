@@ -28,6 +28,10 @@ effort is a scheduled Proxmox backup of the whole container to other
 storage (Datacenter → Backup); otherwise download from the Backups tab now
 and then, or copy `<data>/backups/` with your usual tool.
 
+Backups do not contain `<data>/mail.key`, the key the invitation mail
+passwords are sealed with. After restoring onto a new server, enter each
+mail password again under Settings → Invitations.
+
 ## Encryption
 
 Set `DAVIT_BACKUP_PASSPHRASE` in `/etc/davit.env` and restart. New backups

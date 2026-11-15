@@ -850,6 +850,27 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .swatch-pick { width: 30px; height: 30px; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
 .swatch-pick.on { border-color: var(--text); box-shadow: inset 0 0 0 3px var(--surface); }
 .trash-list { display: grid; gap: 4px; }
+.guests { flex: 1 1 auto; display: grid; gap: 8px; }
+.guest-add { display: flex; gap: 8px; }
+.guest-add .input { flex: 1 1 auto; }
+.guest-list { display: grid; gap: 2px; }
+.guest { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 4px 0 6px; border-radius: 8px; }
+.guest:hover { background: var(--hover); }
+.guest-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guest .sub, .card-guest .sub { color: var(--muted); font-size: .85rem; }
+.guest-ic { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--surface-2); color: var(--muted); }
+.guest-ic .icon { width: 14px; height: 14px; }
+.guest.s-accepted .guest-ic { background: #dcfce7; color: #15803d; }
+.guest.s-declined .guest-ic { background: #fee2e2; color: #b91c1c; }
+.guest.s-tentative .guest-ic { background: #fef3c7; color: #b45309; }
+.card-guests { display: grid; gap: 2px; font-size: .92rem; }
+.card-guest.s-declined > span:first-child { text-decoration: line-through; color: var(--muted); }
+.card-answer { align-items: center; }
+.card-answer > span { margin-right: 6px; }
+.server-fields { display: grid; gap: 12px; }
+.server-fields .pair { display: flex; gap: 8px; }
+.server-fields .pair .input:first-child { flex: 1 1 auto; }
+.form-error.inline { display: inline; margin-left: 6px; font-size: .85rem; }
 .trash-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 
 /* ---- themes: banners on event cards (drawn in themes.js) */

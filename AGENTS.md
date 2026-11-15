@@ -156,6 +156,10 @@ reason: the code is published, and the next person may expose it.
   checked at connect time), and never log a subscription's address.
 - Connections are capped and timed (`serve.rs`); do not go back to an
   accept loop without limits.
+- Mail: the password is sealed (`mail::seal`) and never logged, returned or
+  put in a backup. A message that arrives is untrusted: act on calendar
+  messages only, only from the guest or organiser they concern, never on
+  one the provider marked as forged. Send with no database lock held.
 
 **Secrets and libraries**
 - Use the existing crates for cryptography (`argon2`, `sha2`, `hmac`,

@@ -621,6 +621,13 @@ async function openCard(it, anchor) {
     v.location ? h('div', { class: 'card-row' }, icon('pin'), h('span', {}, v.location)) : null,
     v.url ? h('div', { class: 'card-row' }, icon('link'), h('a', { href: v.url, target: '_blank', rel: 'noreferrer noopener' }, v.url)) : null,
     v.description ? h('div', { class: 'card-row' }, icon('note'), h('p', { class: 'desc' }, v.description)) : null,
+    v.guests && v.guests.length ? h('div', { class: 'card-row' }, icon('users'), h('div', { class: 'card-guests' },
+      h('span', { class: 'sub' }, guestSummary(v.guests)),
+      v.organizer ? h('div', { class: 'card-guest' }, h('span', {}, v.organizer), h('span', { class: 'sub' }, ' · organiser')) : null,
+      v.guests.map((g) => h('div', { class: `card-guest s-${g.status}` }, h('span', {}, g.name || g.email), h('span', { class: 'sub' }, ` · ${GUEST_STATUS[g.status] || 'invited'}`))))) : null,
+    it.rsvp ? h('div', { class: 'card-row card-answer' }, h('span', {}, 'Going?'), ANSWERS.map(([value, label]) => h('button', {
+      type: 'button', class: `rsvp-btn${it.rsvp === value ? ' on' : ''}`, onclick: () => { closePopover(); answer(it, value); },
+    }, label))) : null,
     v.reminders.length ? h('div', { class: 'card-row' }, icon('bell'), h('span', {}, v.reminders.map(reminderText).join(', '))) : null,
     h('div', { class: 'card-row' }, icon('calendar'), h('span', {}, it.calendar ? it.calendar.name : ''), v.busy ? null : h('span', { class: 'sub' }, ' · Free')));
   popover(anchor, card, { wide: true });
@@ -666,6 +673,17 @@ async function copyToMine(it) {
 // ----------------------------------------------------------- right click
 
 const ANSWERS = [['accepted', 'Yes'], ['declined', 'No'], ['tentative', 'Maybe']];
+const GUEST_STATUS = { accepted: 'going', declined: 'not going', tentative: 'maybe', 'needs-action': 'invited' };
+
+function guestSummary(guests) {
+  const n = (s) => guests.filter((g) => g.status === s).length;
+  const parts = [`${guests.length} guest${guests.length === 1 ? '' : 's'}`];
+  if (n('accepted')) parts.push(`${n('accepted')} yes`);
+  if (n('declined')) parts.push(`${n('declined')} no`);
+  if (n('tentative')) parts.push(`${n('tentative')} maybe`);
+  if (n('needs-action')) parts.push(`${n('needs-action')} waiting`);
+  return parts.join(' · ');
+}
 
 function eventMenu(ev, it) {
   ev.preventDefault();
@@ -710,8 +728,10 @@ const load = (it) => get(`/events/${it.id}?tz=${encodeURIComponent(TZ)}${it.at ?
 
 async function answer(it, value) {
   try {
-    await post(`/events/${it.id}/reply`, { answer: value });
-    toast(`Answered ${ANSWERS.find(([v]) => v === value)[1].toLowerCase()}.`);
+    const r = await post(`/events/${it.id}/reply`, { answer: value });
+    const said = ANSWERS.find(([v]) => v === value)[1].toLowerCase();
+    const failed = r.mailed && r.mailed.failed.length ? ` The organiser was not told: ${r.mailed.failed[0].error}` : '';
+    toast(r.mailed && r.mailed.sent ? `Answered ${said}; the organiser was told.` : `Answered ${said}.${failed}`, { error: !!failed });
     refreshCalendar();
   } catch (e) { showError(e); }
 }
@@ -751,8 +771,15 @@ async function removeEvent(it, data) {
     scope = await askScope('Delete');
     if (!scope) return;
   }
+  let notify = false;
+  if (data.event.guests && data.event.guests.length) {
+    const mail = await get('/mail').catch(() => ({ configured: false }));
+    if (mail.configured && (!data.event.organizer || (mail.mine || []).includes(data.event.organizer))) {
+      notify = await confirmDialog('Tell the guests?', 'Send a cancellation to everyone invited?', 'Send');
+    }
+  }
   try {
-    const r = await post(`/events/${it.id}/delete`, { etag: data.etag, tz: TZ, scope, at: it.at });
+    const r = await post(`/events/${it.id}/delete`, { etag: data.etag, tz: TZ, scope, at: it.at, notify });
     await refreshCalendar();
     if (r.deleted && r.trashId) {
       toast('Event deleted.', { action: { label: 'Undo', run: async () => { await post(`/calendars/${it.calId}/trash/restore`, { ids: [r.trashId] }); refreshCalendar(); } } });

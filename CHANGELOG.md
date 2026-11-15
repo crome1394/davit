@@ -26,6 +26,15 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Invitations by email**, with any provider that offers SMTP and IMAP with
+  an app password (presets for Gmail, iCloud, Yahoo, Fastmail, Outlook.com;
+  any other by its settings): guests in the event editor; invitations,
+  updates and cancellations sent from your own address in the standard
+  form calendars answer with Yes, No and Maybe; your answers to others'
+  invitations sent to the organiser; the inbox read every ten minutes for
+  guests' answers and for invitations to you (added to your calendar) and
+  their cancellations. Settings → Invitations.
+
 - **Subscribed calendars**: show any calendar published by address (`.ics`
   or `webcal://`), such as a family calendar kept at Google, Outlook or
   iCloud, or public holidays. Read-only, refreshed on a schedule you choose

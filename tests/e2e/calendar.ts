@@ -258,6 +258,42 @@ await p.goto(`${BASE}/#/settings/subscriptions`);
 await p.waitForSelector(".settings-body .card");
 check("subscriptions have a settings page", (await text(".settings-body")).includes("Subscribe by address") && await p.evaluate(() => document.body.classList.contains("app-calendar")));
 
+// ---- guests and invitations
+await p.goto(`${BASE}/#/settings/invitations`);
+await p.waitForSelector(".settings-body select");
+check("invitation settings offer providers", (await p.$$eval(".settings-body select option", (o) => o.map((x) => x.textContent).join("|"))).includes("iCloud Mail") && (await text(".settings-body")).includes("app password"));
+await shot("calendar-invitations");
+await p.goto(`${BASE}/#/calendar/new`);
+await p.waitForSelector(".guest-add input");
+await p.type(".ev-title", "Planning");
+await p.type(".guest-add input", "grace@example.com");
+await p.keyboard.press("Enter");
+await sleep(200);
+check("a guest from the contacts is named", (await text(".guest-list")).includes("Grace Hopper"));
+check("without mail settings the editor says where to set them", (await text(".guests")).includes("Settings → Invitations"));
+await shot("calendar-guests");
+await p.click(".detail-head .btn.primary");
+await sleep(900);
+check("an event with guests saves without mail set up", !(await has("dialog[open]")) && (await text("#toasts")).includes("Event saved"));
+// With mail set up (to a server that is not there), saving asks first.
+await api("PUT", "/mail", { address: "demo@example.com", smtpHost: "127.0.0.1", smtpPort: 1, smtpSecurity: "none", secret: "x" });
+const planning = (await api("GET", `/events?from=${todayYmd}&to=${todayYmd.slice(0, 8)}${String(Math.min(28, Number(todayYmd.slice(8)) + 2)).padStart(2, "0")}&tz=${encodeURIComponent(tz)}`)).events.find((e: { title: string }) => e.title === "Planning");
+await p.goto(`${BASE}/#/calendar/edit/${planning.id}`);
+await p.waitForSelector(".guest-list .guest");
+await p.type(".ev-title", " (moved)");
+await p.click(".detail-head .btn.primary");
+await p.waitForSelector("dialog[open]");
+check("saving with guests asks whether to email them", (await text("dialog[open]")).includes("Send the update to the guests?"));
+await clickText("dialog[open] .btn", "Don't send");
+await sleep(900);
+check("and saves without sending when told not to", (await text("#toasts")).includes("Event saved") && !(await text("#toasts")).includes("Emailed"));
+await p.goto(`${BASE}/#/calendar/week/${todayYmd}`);
+await p.waitForSelector(".tg-ev");
+await clickText(".tg-ev", "Planning");
+await p.waitForSelector(".popover .card-guests");
+check("the card lists the guests and their answers", (await text(".popover .card-guests")).includes("1 guest · 1 waiting") && (await text(".popover .card-guests")).includes("ada@example.com · organiser"));
+await p.keyboard.press("Escape");
+
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });
 await p.goto(`${BASE}/#/calendar/agenda/2026-12-06`);
