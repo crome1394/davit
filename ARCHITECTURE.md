@@ -35,6 +35,7 @@ browser ────────┘                           └────►
 | `src/ical.rs` | iCalendar text: components, times and zones, where an event's repetitions fall |
 | `src/event.rs` | Events ⇄ the web calendar's form (`View`); patching, and the three ways to change a repeating event |
 | `src/cal.rs` | Calendars and events in the database: the same rules as cards (verbatim text, revisions, tombstones, trash, history) |
+| `src/calapi.rs` | The web calendar's API: calendars, the events of a period (occurrences worked out on the server, in the browser's zone), edits by scope, trash, `.ics` import and export, birthdays from contacts |
 | `src/caldav.rs` | CalDAV: the calendar half of `/dav/`, behind the sign-in and limits of `dav.rs` |
 | `src/labels.rs` | Labels across `CATEGORIES` and group cards |
 | `src/db.rs` | Schema, migrations, every SQL statement |

@@ -5,6 +5,7 @@ pub mod api;
 pub mod auth;
 pub mod backup;
 pub mod cal;
+pub mod calapi;
 pub mod caldav;
 pub mod config;
 pub mod contact;

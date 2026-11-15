@@ -235,6 +235,108 @@ pub fn events_between(conn: &Connection, cal_id: i64, range: Option<(i64, i64)>)
     Ok(rows)
 }
 
+/// An event by id, only if its calendar belongs to `user_id`.
+pub fn event(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Event>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {EVENT_COLS} FROM events WHERE id = ?1 AND cal_id IN (SELECT id FROM calendars WHERE user_id = ?2)"),
+            params![id, user_id],
+            event_row,
+        )
+        .optional()?)
+}
+
+pub fn event_by_uid(conn: &Connection, cal_id: i64, uid: &str) -> Result<Option<Event>> {
+    Ok(conn
+        .query_row(&format!("SELECT {EVENT_COLS} FROM events WHERE cal_id = ?1 AND uid = ?2"), params![cal_id, uid], event_row)
+        .optional()?)
+}
+
+/// A file name for a new event: its UID when that is a plain one and free,
+/// otherwise a random one.
+pub fn href_for(conn: &Connection, cal_id: i64, uid: &str) -> Result<String> {
+    let simple = uid.len() <= 100 && uid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
+    let candidate = format!("{uid}.ics");
+    if simple && !uid.starts_with('.') && event_by_href(conn, cal_id, &candidate)?.is_none() {
+        Ok(candidate)
+    } else {
+        Ok(format!("{}.ics", uuid::Uuid::new_v4()))
+    }
+}
+
+/// Moves an event to another calendar in one step. Nothing is lost, so
+/// nothing is left in the trash; the old place gets a tombstone so sync
+/// clients forget it there.
+pub fn move_event(conn: &Connection, from_cal: i64, href: &str, to_cal: i64, source: &str) -> Result<Put, PutError> {
+    atomic(conn, || {
+        let event = event_by_href(conn, from_cal, href)?.ok_or_else(|| PutError::Invalid("no such event".into()))?;
+        let to_href = if event_by_href(conn, to_cal, href)?.is_some() { format!("{}.ics", uuid::Uuid::new_v4()) } else { href.to_string() };
+        let trashed = delete_event(conn, from_cal, href, source)?;
+        let put = put_event(conn, to_cal, &to_href, &event.ical, source)?;
+        if let Some(id) = trashed {
+            conn.execute("DELETE FROM event_trash WHERE id = ?1", [id])?;
+        }
+        Ok(put)
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct TrashRow {
+    pub id: i64,
+    pub summary: String,
+    pub deleted: i64,
+    pub source: String,
+}
+
+pub fn trash(conn: &Connection, cal_id: i64) -> Result<Vec<TrashRow>> {
+    let mut st = conn.prepare("SELECT id, summary, deleted, source FROM event_trash WHERE cal_id = ?1 ORDER BY deleted DESC, id DESC")?;
+    let rows = st
+        .query_map([cal_id], |r| Ok(TrashRow { id: r.get(0)?, summary: r.get(1)?, deleted: r.get(2)?, source: r.get(3)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Puts a trashed event back. If its file name or UID has been taken since,
+/// it returns under a new name (and UID) rather than overwriting anything.
+pub fn restore_trash(conn: &Connection, cal_id: i64, trash_id: i64) -> Result<Option<i64>> {
+    let row: Option<(String, String, String)> = conn
+        .query_row("SELECT href, uid, ical FROM event_trash WHERE id = ?1 AND cal_id = ?2", params![trash_id, cal_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let Some((mut href, uid, mut text)) = row else { return Ok(None) };
+    if event_by_href(conn, cal_id, &href)?.is_some() {
+        href = format!("{}.ics", uuid::Uuid::new_v4());
+    }
+    if event_by_uid(conn, cal_id, &uid)?.is_some() {
+        let mut parsed = ical::parse(&text).map_err(|e| anyhow::anyhow!(e.0))?;
+        let fresh = uuid::Uuid::new_v4().to_string();
+        for child in parsed.children.iter_mut().filter(|c| c.name == "VEVENT") {
+            for p in child.props.iter_mut().filter(|p| p.name == "UID") {
+                p.set_value(fresh.clone());
+            }
+        }
+        text = parsed.to_text();
+    }
+    atomic(conn, || {
+        let put = put_event(conn, cal_id, &href, &text, "restored from trash").map_err(|e| anyhow::anyhow!("{e}"))?;
+        conn.execute("DELETE FROM event_trash WHERE id = ?1", [trash_id])?;
+        Ok(Some(put.id))
+    })
+}
+
+/// Deletes trashed events for good, and the history of each.
+pub fn purge_trash(conn: &Connection, cal_id: i64, ids: &[i64]) -> Result<usize> {
+    atomic(conn, || {
+        let mut n = 0;
+        for id in ids {
+            n += conn.execute("DELETE FROM event_trash WHERE id = ?1 AND cal_id = ?2", params![id, cal_id])?;
+        }
+        tidy(conn, 0)?;
+        Ok(n)
+    })
+}
+
 /// What a sync client needs to know about an event without its text.
 pub type EventMeta = db::CardMeta;
 
@@ -486,6 +588,36 @@ mod tests {
         assert_eq!(names("2026-03-01 00:00", "2026-04-01 00:00"), vec!["March", "Every year"]);
         assert_eq!(names("2019-01-01 00:00", "2019-12-31 00:00"), Vec::<String>::new());
         assert_eq!(events_between(&conn, cal, None).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn events_move_between_calendars_and_come_back_from_the_trash() {
+        let (conn, cal) = setup();
+        let user = db::user_by_name(&conn, "ada").unwrap().unwrap().id;
+        let work = create_calendar(&conn, user, "work", "Work", "", "").unwrap().id;
+        put_event(&conn, cal, "a.ics", &event("u1", "Lunch", "20260314T120000Z"), "test").unwrap();
+        move_event(&conn, cal, "a.ics", work, "test").unwrap();
+        assert!(event_by_href(&conn, cal, "a.ics").unwrap().is_none());
+        assert_eq!(event_by_href(&conn, work, "a.ics").unwrap().unwrap().summary, "Lunch");
+        assert_eq!((trash_count(&conn, cal).unwrap(), trash_count(&conn, work).unwrap()), (0, 0), "a move leaves no trash");
+        // Another account cannot reach it by id.
+        let id = event_by_href(&conn, work, "a.ics").unwrap().unwrap().id;
+        let bob = db::create_user(&conn, "bob", "hash", false).unwrap();
+        assert!(super::event(&conn, bob, id).unwrap().is_none() && super::event(&conn, user, id).unwrap().is_some());
+
+        delete_event(&conn, work, "a.ics", "test").unwrap();
+        // Meanwhile a new event took the same UID: the restored one gets its own.
+        put_event(&conn, work, "b.ics", &event("u1", "Other", "20260315T120000Z"), "test").unwrap();
+        let t = trash(&conn, work).unwrap();
+        assert_eq!(t[0].summary, "Lunch");
+        let back = restore_trash(&conn, work, t[0].id).unwrap().unwrap();
+        assert!(trash(&conn, work).unwrap().is_empty());
+        let restored = super::event(&conn, user, back).unwrap().unwrap();
+        assert!(restored.summary == "Lunch" && restored.uid != "u1");
+        delete_event(&conn, work, "b.ics", "test").unwrap();
+        let t = trash(&conn, work).unwrap();
+        assert_eq!(purge_trash(&conn, work, &[t[0].id]).unwrap(), 1);
+        assert!(trash(&conn, work).unwrap().is_empty());
     }
 
     #[test]

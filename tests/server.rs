@@ -757,3 +757,121 @@ async fn calendars_are_created_changed_and_deleted_by_a_client() {
     assert_eq!(trashed, 1, "a deleted event waits in the trash");
 }
 
+
+#[tokio::test]
+async fn the_web_calendar_api() {
+    let s = server();
+    let cookie = s.login().await;
+    let tz = "America/New_York";
+    let cals = s.api("GET", "/api/calendars", &cookie, Value::Null).await.json();
+    let cal = cals["calendars"][0]["id"].as_i64().unwrap();
+    let week = |from: &str, to: &str| format!("/api/events?from={from}&to={to}&tz={tz}");
+    let titles = |v: &Value| v["events"].as_array().unwrap().iter().map(|e| format!("{} {}", e["start"].as_str().unwrap(), e["title"].as_str().unwrap())).collect::<Vec<_>>();
+
+    // A weekly stand-up made in the web calendar.
+    let form = json!({ "title": "Stand-up", "start": "2026-03-02T10:00", "end": "2026-03-02T10:30", "timezone": tz, "busy": true, "status": "confirmed",
+        "reminders": [10], "repeat": { "freq": "weekly", "interval": 1, "ends": "never" } });
+    let made = s.api("POST", &format!("/api/calendars/{cal}/events"), &cookie, json!({ "tz": tz, "event": form })).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let id = made.json()["id"].as_i64().unwrap();
+    // It syncs to the phone like any other event.
+    let listing = s.dav("PROPFIND", CAL, &[("Depth", "1")], "").await.body;
+    assert!(listing.contains(".ics"), "{listing}");
+
+    let three = s.api("GET", &week("2026-03-01", "2026-03-22"), &cookie, Value::Null).await.json();
+    assert_eq!(titles(&three), vec!["2026-03-02T10:00 Stand-up", "2026-03-09T10:00 Stand-up", "2026-03-16T10:00 Stand-up"]);
+    let second = three["events"][1].clone();
+    assert!(second["repeats"].as_bool().unwrap() && second["at"].is_string());
+
+    // Only the 9th moves; then from the 16th on it is called something else.
+    let open = s.api("GET", &format!("/api/events/{id}?at={}&tz={tz}", second["at"].as_str().unwrap()), &cookie, Value::Null).await.json();
+    let mut one = open["event"].clone();
+    assert_eq!(one["start"], json!("2026-03-09T10:00"));
+    one["start"] = json!("2026-03-09T14:00");
+    one["end"] = json!("2026-03-09T14:30");
+    let r = s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": tz, "scope": "one", "at": second["at"], "event": one })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // The page's copy is now out of date: saving it again is refused.
+    let stale = s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": tz, "event": open["event"] })).await;
+    assert!(stale.status == StatusCode::CONFLICT && stale.json()["conflict"] == json!(true));
+
+    let third_at = three["events"][2]["at"].as_str().unwrap().to_string();
+    let open = s.api("GET", &format!("/api/events/{id}?at={third_at}&tz={tz}"), &cookie, Value::Null).await.json();
+    let mut rest = open["event"].clone();
+    rest["title"] = json!("Team sync");
+    let r = s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": tz, "scope": "following", "at": third_at, "event": rest })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let after = s.api("GET", &week("2026-03-01", "2026-03-31"), &cookie, Value::Null).await.json();
+    assert_eq!(titles(&after), vec!["2026-03-02T10:00 Stand-up", "2026-03-09T14:00 Stand-up", "2026-03-16T10:00 Team sync", "2026-03-23T10:00 Team sync", "2026-03-30T10:00 Team sync"]);
+
+    // Changing all of the first series from one occurrence keeps its first date.
+    let at = after["events"][0]["at"].as_str().unwrap().to_string();
+    let open = s.api("GET", &format!("/api/events/{id}?at={at}&tz={tz}"), &cookie, Value::Null).await.json();
+    let mut all = open["event"].clone();
+    all["location"] = json!("Room 4");
+    let r = s.api("PUT", &format!("/api/events/{id}"), &cookie, json!({ "etag": open["etag"], "tz": tz, "scope": "all", "at": at, "event": all })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let firsts = s.api("GET", &week("2026-03-01", "2026-03-08"), &cookie, Value::Null).await.json();
+    assert_eq!((firsts["events"][0]["start"].as_str(), firsts["events"][0]["location"].as_str()), (Some("2026-03-02T10:00"), Some("Room 4")));
+
+    // Deleting one occurrence, then the whole team series (to the trash).
+    let team = after["events"][3].clone();
+    let open = s.api("GET", &format!("/api/events/{}", team["id"]), &cookie, Value::Null).await.json();
+    let r = s.api("POST", &format!("/api/events/{}/delete", team["id"]), &cookie, json!({ "etag": open["etag"], "tz": tz, "scope": "one", "at": team["at"] })).await.json();
+    assert_eq!(r["deleted"], json!(false));
+    let r = s.api("POST", &format!("/api/events/{}/delete", team["id"]), &cookie, json!({ "tz": tz, "scope": "all" })).await.json();
+    assert_eq!(r["deleted"], json!(true));
+    let trash = s.api("GET", &format!("/api/calendars/{cal}/trash"), &cookie, Value::Null).await.json();
+    assert_eq!(trash["items"][0]["summary"], json!("Team sync"));
+    let r = s.api("POST", &format!("/api/calendars/{cal}/trash/restore"), &cookie, json!({ "ids": [trash["items"][0]["id"]] })).await.json();
+    assert_eq!(r["restored"], json!(1));
+    let back = s.api("GET", &week("2026-03-15", "2026-03-31"), &cookie, Value::Null).await.json();
+    assert_eq!(titles(&back), vec!["2026-03-16T10:00 Team sync", "2026-03-30T10:00 Team sync"], "back, still without the 23rd");
+
+    // Another account sees none of it.
+    s.api("POST", "/api/users", &cookie, json!({ "username": "cy", "password": "a long enough one", "confirm": PASSWORD })).await;
+    let r = s.api("POST", "/api/login", "", json!({ "username": "cy", "password": "a long enough one" })).await;
+    let cy = r.headers[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    assert_eq!(s.api("GET", &format!("/api/events/{id}"), &cy, Value::Null).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(s.api("GET", &week("2026-03-01", "2026-03-31"), &cy, Value::Null).await.json()["events"], json!([]));
+    assert_eq!(s.api("POST", &format!("/api/calendars/{cal}/events"), &cy, json!({ "event": form })).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn calendar_import_export_and_birthdays() {
+    let s = server();
+    let cookie = s.login().await;
+    let cal = s.api("GET", "/api/calendars", &cookie, Value::Null).await.json()["calendars"][0]["id"].as_i64().unwrap();
+    let file = "BEGIN:VCALENDAR\r\nPRODID:-//Google Inc//Google Calendar 70.9054//EN\r\nVERSION:2.0\r\nMETHOD:PUBLISH\r\nX-WR-CALNAME:Me\r\n\
+        BEGIN:VEVENT\r\nDTSTART:20260314T120000Z\r\nDTEND:20260314T130000Z\r\nUID:a@google.com\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\n\
+        BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20260320\r\nUID:b@google.com\r\nSUMMARY:Holiday\r\nEND:VEVENT\r\n\
+        BEGIN:VTODO\r\nUID:t\r\nSUMMARY:Task\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    let import = |body: &'static str| {
+        let req = Request::builder().method("POST").uri(format!("/api/calendars/{cal}/import")).header(header::COOKIE, &cookie).header("x-davit", "1").body(Body::from(body)).unwrap();
+        s.send(req)
+    };
+    let r = import(file).await.json();
+    assert_eq!((r["created"].as_i64(), r["skipped"].as_i64(), r["failedCount"].as_i64()), (Some(2), Some(1), Some(0)), "{r}");
+    let r = import(file).await.json();
+    assert_eq!((r["created"].as_i64(), r["unchanged"].as_i64()), (Some(0), Some(2)), "importing again duplicates nothing: {r}");
+
+    let out = s.api("GET", &format!("/api/calendars/{cal}/export"), &cookie, Value::Null).await;
+    assert!(out.headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/calendar"));
+    assert!(out.body.contains("SUMMARY:Lunch") && out.body.contains("SUMMARY:Holiday") && !out.body.contains("VTODO") && !out.body.contains("METHOD"));
+
+    // Birthdays come from the contacts.
+    let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:bd\r\nFN:Ada Lovelace\r\nBDAY:1990-12-10\r\nEND:VCARD\r\n";
+    s.dav("PUT", &format!("{BOOK}bd.vcf"), &[], card).await;
+    let r = s.api("GET", "/api/events?from=2026-12-01&to=2027-01-01&tz=UTC", &cookie, Value::Null).await.json();
+    assert_eq!(r["dates"][0]["name"], json!("Ada Lovelace"));
+    assert_eq!((r["dates"][0]["date"].as_str(), r["dates"][0]["years"].as_i64(), r["dates"][0]["kind"].as_str()), (Some("2026-12-10"), Some(36), Some("birthday")));
+    assert_eq!(s.api("GET", "/api/events?from=2026-01-01&to=2028-01-01", &cookie, Value::Null).await.status, StatusCode::BAD_REQUEST, "at most 400 days");
+
+    // Calendars are added, renamed and removed; a full one stays.
+    let r = s.api("POST", "/api/calendars", &cookie, json!({ "name": "Work", "color": "#AA3355" })).await.json();
+    let work = r["id"].as_i64().unwrap();
+    assert_eq!(s.api("POST", "/api/calendars", &cookie, json!({ "name": "Bad", "color": "pink" })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(s.api("PUT", &format!("/api/calendars/{work}"), &cookie, json!({ "name": "Office" })).await.status, StatusCode::OK);
+    assert_eq!(s.api("DELETE", &format!("/api/calendars/{cal}"), &cookie, Value::Null).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(s.api("DELETE", &format!("/api/calendars/{work}"), &cookie, Value::Null).await.status, StatusCode::OK);
+}

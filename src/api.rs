@@ -40,6 +40,18 @@ pub(crate) fn missing() -> ApiError {
     err(StatusCode::NOT_FOUND, "Not found.")
 }
 
+impl ApiError {
+    pub(crate) fn new(status: StatusCode, body: Value) -> Self {
+        Self { status, body }
+    }
+}
+
+impl From<rusqlite::Error> for ApiError {
+    fn from(e: rusqlite::Error) -> Self {
+        anyhow::Error::from(e).into()
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.status, Json(self.body)).into_response()
@@ -77,11 +89,11 @@ pub struct Auth {
 }
 
 impl Auth {
-    fn who(&self) -> Option<(i64, &str)> {
+    pub(crate) fn who(&self) -> Option<(i64, &str)> {
         Some((self.user.id, self.user.username.as_str()))
     }
 
-    fn audit(&self, conn: &Connection, action: &str, detail: &str) {
+    pub(crate) fn audit(&self, conn: &Connection, action: &str, detail: &str) {
         db::audit(conn, self.who(), &self.client.ip, &self.client.agent, action, detail);
     }
 
@@ -187,6 +199,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/backups/upload", post(upload_backup))
         .route("/backups/restore", post(restore_backup))
         .route("/backups/{name}", get(download_backup).delete(delete_backup))
+        .merge(crate::calapi::routes())
         .fallback(|| async { missing() })
         .layer(middleware::from_fn(csrf))
         .with_state(state)
@@ -854,7 +867,7 @@ async fn junk_clean(AxState(state): AxState<State>, auth: Auth, Path(b): Path<i6
 
 // ------------------------------------------------------ export and share
 
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(60).collect();
     let safe = safe.trim_matches('_').to_string();
     if safe.is_empty() { "contact".into() } else { safe }
