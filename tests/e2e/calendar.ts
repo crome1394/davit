@@ -277,7 +277,8 @@ await sleep(900);
 check("an event with guests saves without mail set up", !(await has("dialog[open]")) && (await text("#toasts")).includes("Event saved"));
 // With mail set up (to a server that is not there), saving asks first.
 await api("PUT", "/mail", { address: "demo@example.com", smtpHost: "127.0.0.1", smtpPort: 1, smtpSecurity: "none", secret: "x" });
-const planning = (await api("GET", `/events?from=${todayYmd}&to=${todayYmd.slice(0, 8)}${String(Math.min(28, Number(todayYmd.slice(8)) + 2)).padStart(2, "0")}&tz=${encodeURIComponent(tz)}`)).events.find((e: { title: string }) => e.title === "Planning");
+const inTwoDays = await p.evaluate(() => { const d = new Date(Date.now() + 2 * 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+const planning = (await api("GET", `/events?from=${todayYmd}&to=${inTwoDays}&tz=${encodeURIComponent(tz)}`)).events.find((e: { title: string }) => e.title === "Planning");
 await p.goto(`${BASE}/#/calendar/edit/${planning.id}`);
 await p.waitForSelector(".guest-list .guest");
 await p.type(".ev-title", " (moved)");
@@ -287,7 +288,8 @@ check("saving with guests asks whether to email them", (await text("dialog[open]
 await clickText("dialog[open] .btn", "Don't send");
 await sleep(900);
 check("and saves without sending when told not to", (await text("#toasts")).includes("Event saved") && !(await text("#toasts")).includes("Emailed"));
-await p.goto(`${BASE}/#/calendar/week/${todayYmd}`);
+// The event starts at the next full hour, which near midnight is tomorrow.
+await p.goto(`${BASE}/#/calendar/day/${planning.start.slice(0, 10)}`);
 await p.waitForSelector(".tg-ev");
 await clickText(".tg-ev", "Planning");
 await p.waitForSelector(".popover .card-guests");
