@@ -93,6 +93,8 @@ All notable changes to Davit. The format follows
 
 ### Changed
 
+- A new icon: a "D" with calendar rings, now that Davit keeps calendars too.
+
 - `AGENTS.md` is organised around data integrity, security and code
   quality, in that order, with the rules each one implies.
 
