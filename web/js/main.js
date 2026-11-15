@@ -6,7 +6,7 @@ import {
 } from './dom.js';
 import {
   state, onChange, go, loadSession, loadContacts, chooseBook, sorted, labelCount, removeContacts, setStar,
-  labelMenu, exportContacts, moveContacts, mergeContacts, createLabel, bookPath, emptyState, saveSettings, setting, meContact,
+  labelMenu, exportContacts, moveContacts, mergeContacts, createLabel, bookPath, emptyState, saveSettings, setting, meContact, applyAccent,
 } from './app.js';
 import { showLogin } from './login.js';
 import { showDetail } from './detail.js';
@@ -438,6 +438,7 @@ function onKey(ev) {
 async function start() {
   try {
     await loadSession();
+    applyAccent();
   } catch (e) {
     if (e.status === 401) return showLogin(root, start);
     add(clear(root), emptyState('x', 'Davit cannot start', e.message, button('Try again', () => location.reload(), { kind: 'primary' })));

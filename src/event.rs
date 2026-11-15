@@ -64,6 +64,9 @@ pub struct View {
     pub busy: bool,
     /// `confirmed`, `tentative` or `cancelled`.
     pub status: String,
+    /// The event's own colour, a CSS colour name as RFC 7986 asks (phones
+    /// show it too); empty for the calendar's colour.
+    pub color: String,
 }
 
 const LOCAL: &str = "%Y-%m-%dT%H:%M";
@@ -216,6 +219,7 @@ pub fn view(event: &Component, home: Tz) -> View {
             _ => "confirmed".into(),
         },
         repeat: event.get("RRULE").map(|p| read_repeat(&p.value)),
+        color: event.text("COLOR").trim().to_ascii_lowercase(),
         reminders: event.children_named("VALARM").filter_map(reminder_minutes).collect(),
         ..View::default()
     };
@@ -349,6 +353,14 @@ fn apply_to(event: &mut Component, home: Tz, new: &View, with_repeat: bool) -> R
     }
     if old.url != new.url {
         set_text(event, "URL", &new.url);
+    }
+    if old.color != new.color {
+        let color = new.color.trim().to_ascii_lowercase();
+        let plain_name = color.len() <= 24 && color.chars().all(|c| c.is_ascii_lowercase());
+        if !color.is_empty() && !plain_name {
+            return Err("Choose the colour from the list.".into());
+        }
+        set_text(event, "COLOR", &color);
     }
     if old.busy != new.busy {
         set_text(event, "TRANSP", if new.busy { "OPAQUE" } else { "TRANSPARENT" });
@@ -795,6 +807,22 @@ mod tests {
         assert_eq!(starts(&cal, "2026-03-01 00:00", "2026-06-01 00:00"), vec!["03-02T10:00"]);
         // From the very first one on, nothing is left.
         assert!(!remove_following(&mut cal, NY, at("2026-03-02 15:00")).unwrap());
+    }
+
+    #[test]
+    fn an_event_has_its_own_colour() {
+        let mut cal = ical::parse(PHONE).unwrap();
+        let mut v = view(&cal.children[0], NY);
+        assert_eq!(v.color, "");
+        v.color = "tomato".into();
+        edit_all(&mut cal, NY, &v).unwrap();
+        assert!(cal.to_text().contains("\r\nCOLOR:tomato\r\n"));
+        assert_eq!(view(&cal.children[0], NY).color, "tomato");
+        v.color = "red; x".into();
+        assert!(edit_all(&mut cal, NY, &v).unwrap_err().contains("colour"));
+        v.color = String::new();
+        edit_all(&mut cal, NY, &v).unwrap();
+        assert!(!cal.to_text().contains("COLOR"), "back to the calendar's colour");
     }
 
     #[test]

@@ -8,7 +8,7 @@
 
 import { api, get, post, put, del } from './api.js';
 import { h, add, clear, icon, iconButton, button, menu, closeMenu, dialog, toast, showError, confirmDialog } from './dom.js';
-import { go } from './app.js';
+import { go, setting } from './app.js';
 import { themeOf, THEME_ICON, scene, celebrate } from './themes.js';
 
 export const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -25,8 +25,14 @@ const addMinutes = (d, n) => { const x = new Date(d); x.setMinutes(x.getMinutes(
 const minutesOf = (d) => d.getHours() * 60 + d.getMinutes();
 const dayDiff = (a, b) => Math.round((parseDay(ymd(b)) - parseDay(ymd(a))) / 86400000);
 
-const WEEK_START = 0; // Sunday
-const startOfWeek = (d) => addDays(parseDay(ymd(d)), -((d.getDay() - WEEK_START + 7) % 7));
+// From Settings → Calendar.
+export const prefs = {
+  weekStart: () => Number(setting('weekStart', 0)),
+  length: () => Number(setting('eventLength', 60)),
+  reminder: () => Number(setting('reminder', 10)),
+  pictures: () => setting('pictures', true) !== false,
+};
+const startOfWeek = (d) => addDays(parseDay(ymd(d)), -((d.getDay() - prefs.weekStart() + 7) % 7));
 
 const H12 = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle !== 'h23';
 export function timeLabel(d, { short = false } = {}) {
@@ -61,6 +67,22 @@ export const PALETTE = [
   ['#8E24AA', 'Grape'], ['#616161', 'Graphite'],
 ];
 const BIRTHDAY_COLOR = '#33B679';
+
+// Colours for single events. RFC 7986 names them with CSS colour names,
+// which phones understand, so these are the names nearest to the palette.
+export const EVENT_COLORS = [
+  ['tomato', 'Tomato'], ['lightcoral', 'Flamingo'], ['orangered', 'Tangerine'], ['goldenrod', 'Banana'],
+  ['mediumseagreen', 'Sage'], ['forestgreen', 'Basil'], ['deepskyblue', 'Peacock'], ['royalblue', 'Blueberry'],
+  ['mediumpurple', 'Lavender'], ['darkorchid', 'Grape'], ['dimgray', 'Graphite'], ['teal', 'Teal'],
+];
+
+// Any CSS colour as #rrggbb, so the text on it can be chosen.
+const probe = document.createElement('canvas').getContext('2d');
+export function hexOf(color) {
+  probe.fillStyle = '#000000';
+  probe.fillStyle = color;
+  return probe.fillStyle.startsWith('#') ? probe.fillStyle : '#0f766e';
+}
 
 export const colorOf = (calendar) => (calendar && calendar.color ? calendar.color.slice(0, 7) : PALETTE[0][0]);
 
@@ -97,7 +119,7 @@ async function loadItems() {
   const byId = new Map(cal.calendars.map((c) => [c.id, c]));
   const items = data.events.map((e) => {
     const calendar = byId.get(e.calId);
-    const color = e.color && CSS.supports('color', e.color) ? e.color : colorOf(calendar);
+    const color = e.color && CSS.supports('color', e.color) ? hexOf(e.color) : colorOf(calendar);
     return {
       ...e, kind: 'event', key: `${e.id}|${e.at || ''}`, calendar, color,
       s: parseLocal(e.start), e: e.allDay ? addDays(parseDay(e.end), 1) : parseLocal(e.end),
@@ -149,7 +171,7 @@ export async function showCalendar(main, route) {
   if (sideEl) renderCalendarSide(sideEl);
   const today = ymd(new Date());
   const birthdayToday = cal.items.find((it) => it.kind === 'birthday' && ymd(it.s) === today);
-  if (birthdayToday && range()[0] <= new Date() && new Date() < range()[1]) celebrate(`bday-${birthdayToday.contactId}`);
+  if (prefs.pictures() && birthdayToday && range()[0] <= new Date() && new Date() < range()[1]) celebrate(`bday-${birthdayToday.contactId}`);
 }
 
 export async function refreshCalendar() {
@@ -390,6 +412,7 @@ function timeGrid(days) {
       el.style.background = it.color;
       el.style.color = inkFor(it.color);
       const short = to - from < 45;
+      if (short) el.classList.add('short');
       const ic = THEME_ICON[it.theme];
       add(el, h('span', { class: 'what' }, ic ? icon(ic, 'theme-ic') : null, it.title || '(No title)', short ? h('span', { class: 'when' }, `, ${timeLabel(it.s, { short: true })}`) : null),
         short ? null : h('span', { class: 'when' }, `${timeLabel(it.s, { short: true })} – ${timeLabel(it.e, { short: true })}`),
@@ -401,7 +424,7 @@ function timeGrid(days) {
     }
     add(body, col);
   });
-  add(body, h('div', { class: 'now-line', hidden: true }));
+  add(body, h('div', { class: 'now-across', hidden: true }), h('div', { class: 'now-line', hidden: true }));
   add(scroll, body);
   add(wrap, scroll);
   requestAnimationFrame(placeNowLine);
@@ -440,13 +463,27 @@ function columns(list, dayStart) {
   return out;
 }
 
+// The time now: a faint line across the days shown, and a strong one with
+// a dot across today.
 function placeNowLine() {
   if (!mainEl) return;
   const line = mainEl.querySelector('.now-line');
+  const across = mainEl.querySelector('.now-across');
   const col = mainEl.querySelector('.tg-col.today');
-  if (!line || !col) { if (line) line.hidden = true; return; }
+  if (!line || !col) {
+    if (line) line.hidden = true;
+    if (across) across.hidden = true;
+    return;
+  }
+  const top = `${(minutesOf(new Date()) * HOUR) / 60}px`;
+  const cols = mainEl.querySelectorAll('.tg-col');
+  const first = cols[0], last = cols[cols.length - 1];
+  across.hidden = cols.length < 2;
+  across.style.top = top;
+  across.style.left = `${first.offsetLeft}px`;
+  across.style.width = `${last.offsetLeft + last.offsetWidth - first.offsetLeft}px`;
   line.hidden = false;
-  line.style.top = `${(minutesOf(new Date()) * HOUR) / 60}px`;
+  line.style.top = top;
   line.style.left = `${col.offsetLeft}px`;
   line.style.width = `${col.offsetWidth}px`;
 }
@@ -546,7 +583,7 @@ export { reminderText };
 async function openCard(it, anchor) {
   if (it.kind === 'birthday' || it.kind === 'anniversary') {
     const line = it.years ? (it.kind === 'birthday' ? `Turns ${it.years}` : `${it.years} years`) : '';
-    popover(anchor, h('div', { class: 'card-ev' }, scene(it.theme),
+    popover(anchor, h('div', { class: 'card-ev' }, prefs.pictures() ? scene(it.theme) : null,
       h('div', { class: 'card-tools' }, iconButton('x', 'Close', closePopover)),
       h('div', { class: 'card-row' }, h('span', { class: 'swatch' }), h('div', {}, h('h2', {}, it.title), h('p', {}, longDay(it.s)), line ? h('p', { class: 'sub' }, line) : null)),
       h('div', { class: 'card-row' }, icon('user'), h('a', { href: `#/c/${it.contactId}`, onclick: closePopover }, 'Open contact'))), { wide: true });
@@ -557,7 +594,7 @@ async function openCard(it, anchor) {
   try { data = await get(`/events/${it.id}?tz=${encodeURIComponent(TZ)}${it.at ? `&at=${encodeURIComponent(it.at)}` : ''}`); } catch (e) { return showError(e); }
   const v = data.event;
   const editHash = `#/calendar/edit/${it.id}${it.at ? `/${encodeURIComponent(it.at)}` : ''}`;
-  const card = h('div', { class: 'card-ev' }, scene(it.theme),
+  const card = h('div', { class: 'card-ev' }, prefs.pictures() ? scene(it.theme) : null,
     h('div', { class: 'card-tools' },
       iconButton('edit', 'Edit event', () => { closePopover(); go(editHash); }),
       iconButton('trash', 'Delete event', () => { closePopover(); removeEvent(it, data); }),
@@ -614,11 +651,11 @@ function quickCreate(ev, { allDay, start, end }) {
   const calendars = writable.length ? writable : cal.calendars;
   if (!calendars.length) return;
   const s = allDay ? parseDay(ymd(start)) : start;
-  const e = end || (allDay ? s : addMinutes(s, 60));
+  const e = end || (allDay ? s : addMinutes(s, prefs.length()));
   const titleIn = h('input', { class: 'input big', placeholder: 'Add title', 'aria-label': 'Title' });
   const pick = h('select', { class: 'input', 'aria-label': 'Calendar' }, calendars.map((c) => h('option', { value: c.id }, c.name)));
   const form = () => ({
-    title: titleIn.value.trim(), allDay, timezone: TZ, busy: !allDay, status: 'confirmed', reminders: allDay ? [] : [10],
+    title: titleIn.value.trim(), allDay, timezone: TZ, busy: !allDay, status: 'confirmed', reminders: allDay || prefs.reminder() < 0 ? [] : [prefs.reminder()],
     start: allDay ? ymd(s) : fmtLocal(s), end: allDay ? ymd(e) : fmtLocal(e),
   });
   const save = async () => {
@@ -664,7 +701,7 @@ function selectable(col, day) {
       removeEventListener('pointerup', up);
       ghost.remove();
       const s = addMinutes(day, first);
-      quickCreate(ev, { allDay: false, start: s, end: addMinutes(day, moved ? last : first + 60) });
+      quickCreate(ev, { allDay: false, start: s, end: addMinutes(day, moved ? last : first + prefs.length()) });
     };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);

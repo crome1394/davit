@@ -4,7 +4,7 @@ import { api, get, post, put, del } from './api.js';
 import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download } from './dom.js';
 import { state, go, loadSession, loadContacts, changed, saveSettings, setting, meContact, setMe, sorted } from './app.js';
 
-const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']];
+const TABS = [['account', 'Account', 'user'], ['sync', 'Phone sync', 'sync'], ['security', 'Security', 'shield'], ['books', 'Address books', 'book'], ['calendar', 'Calendar', 'calendar'], ['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']];
 // Tabs only an administrator sees.
 const ADMIN_TABS = ['people', 'backups', 'server'];
 
@@ -36,7 +36,7 @@ export async function showSettings(main, tab) {
     body);
   const redraw = () => showSettings(main, tab);
   try {
-    const parts = await { account, sync, security, books, people, backups, server }[tab](redraw);
+    const parts = await { account, sync, security, books, calendar, people, backups, server }[tab](redraw);
     add(clear(body), parts);
   } catch (e) {
     add(clear(body), h('p', { class: 'form-error' }, e.message));
@@ -477,6 +477,45 @@ async function people(redraw) {
         h('li', {}, h('strong', {}, 'Backups hold every account. '), 'Whoever can open a backup can read everyone\'s contacts, so the backup passphrase protects all of them.'),
         h('li', {}, h('strong', {}, 'A separate account for a separate set of contacts. '), 'An account with only a few contacts, synced into a separate profile on a phone, lets apps in that profile see just those few. The sync guide explains how.'),
         h('li', {}, h('strong', {}, 'Copying contacts to another account: '), 'export them here (select them, then Export), sign in as the other account and import the file.'))),
+  ];
+}
+
+// ------------------------------------------------------------- calendar
+
+// Colour themes: Davit's accent colours, light and dark, from app.css.
+const THEMES = [
+  ['teal', 'Teal', '#0f766e', '#d9efeb'], ['ocean', 'Ocean', '#1a6fd1', '#dce9fb'], ['forest', 'Forest', '#2e7d32', '#dcefdc'],
+  ['plum', 'Plum', '#7b3fa0', '#efe3f6'], ['sunset', 'Sunset', '#c2410c', '#fde8dc'], ['rose', 'Rose', '#be185d', '#fce7f0'], ['slate', 'Slate', '#475569', '#e2e8f0'],
+];
+
+async function calendar(redraw) {
+  const current = setting('accent', 'teal');
+  const themes = h('div', { class: 'theme-picks', role: 'radiogroup', 'aria-label': 'Colour theme' }, THEMES.map(([key, label, strong, soft]) => {
+    const pick = h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(key === current), class: `theme-pick${key === current ? ' on' : ''}`,
+      onclick: async () => { await saveSettings({ accent: key }); redraw(); },
+    }, h('span', { class: 'theme-sample' }, h('span', { class: 'a' }), h('span', { class: 'b' }), h('span', { class: 'c' })), h('span', {}, label));
+    const [a, b, c] = pick.querySelectorAll('.theme-sample span');
+    a.style.background = strong;
+    b.style.background = soft;
+    c.style.background = strong;
+    return pick;
+  }));
+  const select = (key, fallback, options, label, hint) => {
+    const el = h('select', { class: 'input', onchange: () => saveSettings({ [key]: Number(el.value) }) },
+      options.map(([v, t]) => h('option', { value: v, selected: Number(setting(key, fallback)) === v }, t)));
+    return field(label, el, hint);
+  };
+  const pictures = h('input', { type: 'checkbox', checked: setting('pictures', true) !== false, onchange: () => saveSettings({ pictures: pictures.checked }) });
+  return [
+    card('Colour theme',
+      h('p', { class: 'hint' }, 'The accent colour of all of Davit, in light and dark mode. It follows your account, so every browser shows the same.'),
+      themes),
+    card('Calendar',
+      select('weekStart', 0, [[0, 'Sunday'], [1, 'Monday'], [6, 'Saturday']], 'Week starts on'),
+      select('eventLength', 60, [[15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours']], 'Length of a new event'),
+      select('reminder', 10, [[-1, 'None'], [0, 'At the start'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before']], 'Notification on a new event', 'Phones show it; each event can have its own.'),
+      h('label', { class: 'check' }, pictures, h('span', {}, 'Pictures on event cards (birthdays, flights, trips…)'))),
   ];
 }
 

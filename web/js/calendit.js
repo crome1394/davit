@@ -2,9 +2,9 @@
 // event, a whole event, or one occurrence of a repeating event.
 
 import { get, post, put } from './api.js';
-import { h, add, clear, icon, iconButton, button, menu, toast, showError, confirmDialog } from './dom.js';
+import { h, add, clear, icon, iconButton, button, menu, closeMenu, toast, showError, confirmDialog } from './dom.js';
 import { go } from './app.js';
-import { TZ, cal, loadCalendars, colorOf, askScope, describeRepeat, calendarHome, parseDay, parseLocal, fmtLocal, ymd, addDays, reminderText } from './calendar.js';
+import { TZ, cal, loadCalendars, colorOf, askScope, describeRepeat, calendarHome, parseDay, parseLocal, fmtLocal, ymd, addDays, reminderText, EVENT_COLORS, hexOf, prefs } from './calendar.js';
 import { themeOf, scene } from './themes.js';
 
 let initial = '';
@@ -67,8 +67,8 @@ export async function showEventEditor(main, route) {
     sessionStorage.removeItem('davit.cal.draft');
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1);
-    v = draft || { title: '', allDay: false, start: fmtLocal(start), end: fmtLocal(new Date(start.getTime() + 3600000)), timezone: TZ, reminders: [10], busy: true, status: 'confirmed' };
-    v = { location: '', description: '', url: '', repeat: null, ...v };
+    v = draft || { title: '', allDay: false, start: fmtLocal(start), end: fmtLocal(new Date(start.getTime() + prefs.length() * 60000)), timezone: TZ, reminders: prefs.reminder() < 0 ? [] : [prefs.reminder()], busy: true, status: 'confirmed' };
+    v = { location: '', description: '', url: '', repeat: null, color: '', ...v };
     calId = (draft && draft.calId) || (cal.calendars.find((c) => !cal.hidden.has(c.id)) || cal.calendars[0]).id;
   }
   const original = JSON.parse(JSON.stringify(v));
@@ -170,8 +170,16 @@ export async function showEventEditor(main, route) {
   drawRem();
 
   const calPick = h('select', { class: 'input', 'aria-label': 'Calendar' }, cal.calendars.map((c) => h('option', { value: c.id, selected: c.id === calId }, c.name)));
-  const dot = h('span', { class: 'cal-dot' });
-  const paintDot = () => { dot.style.background = colorOf(cal.calendars.find((c) => c.id === Number(calPick.value))); };
+  // The event's own colour, or (empty) its calendar's.
+  let color = v.color || '';
+  const dot = h('button', { type: 'button', class: 'cal-dot', title: 'Event colour', 'aria-label': 'Event colour', 'aria-haspopup': 'menu' });
+  const calColor = () => colorOf(cal.calendars.find((c) => c.id === Number(calPick.value)));
+  const paintDot = () => { dot.style.background = color && CSS.supports('color', color) ? hexOf(color) : calColor(); };
+  dot.onclick = () => {
+    const swatch = (hex) => { const sw = h('span', { class: 'menu-swatch' }); sw.style.background = hex; return sw; };
+    const item = (value, label, hex) => ({ node: h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(color === value), class: `menu-item${color === value ? ' on' : ''}`, onclick: () => { color = value; paintDot(); closeMenu(); } }, swatch(hex), h('span', {}, label), color === value ? icon('check', 'tick') : null) });
+    menu(dot, [item('', 'Calendar colour', calColor()), '-', ...EVENT_COLORS.map(([name, label]) => item(name, label, hexOf(name)))]);
+  };
   calPick.onchange = paintDot;
   paintDot();
   const busy = h('select', { class: 'input', 'aria-label': 'Show as' }, h('option', { value: 'busy', selected: v.busy }, 'Busy'), h('option', { value: 'free', selected: !v.busy }, 'Free'));
@@ -197,6 +205,7 @@ export async function showEventEditor(main, route) {
       reminders: [...reminders],
       busy: busy.value === 'busy',
       status: status.value,
+      color,
     };
   };
   const onStart = () => {
@@ -279,7 +288,7 @@ export async function showEventEditor(main, route) {
     } catch (e) { showError(e); }
   };
 
-  const banner = scene(themeOf({ title: original.title, location: original.location }));
+  const banner = prefs.pictures() ? scene(themeOf({ title: original.title, location: original.location })) : null;
   add(clear(main),
     h('div', { class: 'detail-head sticky' },
       iconButton('x', 'Cancel', back),

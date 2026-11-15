@@ -78,8 +78,16 @@ export async function loadContacts({ quiet = false } = {}) {
   }
 }
 
+// The colour theme follows the account, so it is the same in every browser.
+export function applyAccent() {
+  const accent = setting('accent', 'teal');
+  if (accent === 'teal') delete document.documentElement.dataset.accent;
+  else document.documentElement.dataset.accent = accent;
+}
+
 export async function saveSettings(patch) {
   Object.assign(state.session.settings, patch);
+  applyAccent();
   changed();
   try {
     await put('/account', { settings: state.session.settings });

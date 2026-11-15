@@ -155,6 +155,53 @@ check("leaving a changed new event asks first", (await text("dialog[open] h2")) 
 await clickText("dialog[open] .btn", "Discard");
 await sleep(300);
 
+// ---- the time now runs across the whole week
+const todayYmd = await p.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+await p.goto(`${BASE}/#/calendar/week/${todayYmd}`);
+await p.waitForSelector(".tg-col.today");
+await sleep(400);
+const lines = await p.evaluate(() => {
+  const across = document.querySelector(".now-across") as HTMLElement, line = document.querySelector(".now-line") as HTMLElement;
+  const cols = document.querySelectorAll(".tg-col");
+  const span = cols[6].getBoundingClientRect().right - cols[0].getBoundingClientRect().left;
+  return [!across.hidden && Math.abs(across.getBoundingClientRect().width - span) < 2, !line.hidden && line.getBoundingClientRect().width < span / 2];
+});
+check("the time line crosses the week, strong on today", lines[0] && lines[1], JSON.stringify(lines));
+
+// ---- an event in its own colour
+const lisbon = (await api("GET", `/events?from=2026-12-09&to=2026-12-10&tz=${encodeURIComponent(tz)}`)).events.find((e: { title: string }) => e.title.includes("Lisbon"));
+await p.goto(`${BASE}/#/calendar/edit/${lisbon.id}`);
+await p.waitForSelector(".ev-form button.cal-dot");
+await p.click(".ev-form button.cal-dot");
+await clickText(".menu .menu-item", "Grape");
+await p.click(".detail-head .btn.primary");
+await sleep(900);
+const recolored = (await api("GET", `/events?from=2026-12-09&to=2026-12-10&tz=${encodeURIComponent(tz)}`)).events.find((e: { title: string }) => e.title.includes("Lisbon"));
+check("an event keeps its own colour", recolored.color === "darkorchid", JSON.stringify(recolored));
+await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
+await p.waitForSelector(".tg-ev");
+const bg = await p.evaluate(() => getComputedStyle([...document.querySelectorAll(".tg-ev")].find((x) => x.textContent!.includes("Lisbon"))!).backgroundColor);
+check("and is drawn in it", bg === "rgb(153, 50, 204)", bg);
+
+// ---- a colour theme for the whole of Davit
+await p.goto(`${BASE}/#/settings/calendar`);
+await p.waitForSelector(".theme-pick");
+await clickText(".theme-pick", "Ocean");
+await sleep(500);
+const accent = await p.evaluate(() => [document.documentElement.dataset.accent, getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()]);
+check("a theme changes the accent colour", accent[0] === "ocean" && accent[1] === "#1a6fd1", JSON.stringify(accent));
+await shot("calendar-settings");
+await p.reload({ waitUntil: "load" });
+await p.waitForSelector(".theme-pick");
+check("and is remembered", await p.evaluate(() => document.documentElement.dataset.accent === "ocean"));
+await p.goto(`${BASE}/#/calendar/week/2026-12-08`);
+await p.waitForSelector(".tg-ev");
+await sleep(300);
+await shot("calendar-ocean");
+await p.goto(`${BASE}/#/settings/calendar`);
+await p.waitForSelector(".theme-pick");
+await clickText(".theme-pick", "Teal");
+
 // ---- phone width
 await p.setViewport({ width: 400, height: 820 });
 await p.goto(`${BASE}/#/calendar/agenda/2026-12-06`);

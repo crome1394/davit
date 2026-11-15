@@ -26,6 +26,15 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Event colours**: an event can have its own colour (stored as RFC 7986
+  `COLOR`, so phones show it as well).
+- **Settings → Calendar**: seven colour themes for all of Davit (teal,
+  ocean, forest, plum, sunset, rose, slate; light and dark), the first day
+  of the week, the length and notification of a new event, and turning the
+  pictures on event cards off.
+- The week view shows the current time across the whole week, strongest on
+  today.
+
 - **Web calendar**: day, week, month and schedule views; a mini month and
   the list of calendars in the sidebar; quick create by clicking or dragging
   over empty hours; an editor with time zones, repeating (common choices

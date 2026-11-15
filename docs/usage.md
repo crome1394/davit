@@ -99,6 +99,12 @@ press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
   A rule made elsewhere that the form cannot show is kept exactly as it is.
 - **Calendars:** the sidebar lists them; untick one to hide it. Its ⋮ menu
   has its colour and name, import, export, its trash and deleting it.
+- **Colours:** an event takes its calendar's colour unless you pick its own
+  with the round button beside the calendar in the editor. Phones show the
+  event's colour too.
+- **Settings → Calendar:** a colour theme for all of Davit, the day the
+  week starts on, the length and notification of a new event, and whether
+  event cards show pictures.
 - **Birthdays and anniversaries** of your contacts appear by themselves,
   under **Other**. Open one for a link to the contact.
 - **Importing from Google:** Google Calendar → Settings → Import & export →

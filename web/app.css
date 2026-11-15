@@ -424,7 +424,7 @@ td .chip, .table .chip { margin-left: 8px; }
 
 .tabs { display: flex; gap: 0; margin-bottom: 18px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .tab {
-  display: inline-flex; align-items: center; gap: 6px; padding: 10px 10px; margin-bottom: -1px; flex: none;
+  display: inline-flex; align-items: center; gap: 5px; padding: 10px 8px; margin-bottom: -1px; flex: none; font-size: .93rem;
   border-bottom: 3px solid transparent; color: var(--muted); font-weight: 550; white-space: nowrap;
 }
 .tab:hover { color: var(--text); text-decoration: none; }
@@ -602,6 +602,42 @@ body:not(.app-calendar) .app-link.contacts, .app-calendar .app-link.calendar { b
 body:not(.app-calendar) .app-link.contacts .icon, .app-calendar .app-link.calendar .icon { color: var(--accent); }
 .app-calendar .search { visibility: hidden; }
 
+/* ---- colour themes (Settings → Calendar); teal is the default above */
+
+:root[data-accent="ocean"] { --bg: #f5f7fb; --surface-2: #edf1f7; --hover: #e7ecf4; --selected: #cfe0f7; --line: #dde3ec; --accent: #1a6fd1; --accent-strong: #1559a8; --accent-soft: #dce9fb; --on-accent: #ffffff; }
+:root[data-accent="forest"] { --bg: #f6f8f4; --surface-2: #edf2ea; --hover: #e7ede3; --selected: #d1e8d2; --line: #dce3d8; --accent: #2e7d32; --accent-strong: #1f5f23; --accent-soft: #dcefdc; --on-accent: #ffffff; }
+:root[data-accent="plum"] { --bg: #f8f6fa; --surface-2: #f0ecf4; --hover: #ebe5f0; --selected: #e6d6f0; --line: #e2dbe8; --accent: #7b3fa0; --accent-strong: #5f2e7d; --accent-soft: #efe3f6; --on-accent: #ffffff; }
+:root[data-accent="sunset"] { --bg: #fbf8f5; --surface-2: #f5efe9; --hover: #f0e8e1; --selected: #fadccb; --line: #e9e0d8; --accent: #c2410c; --accent-strong: #9a3412; --accent-soft: #fde8dc; --on-accent: #ffffff; }
+:root[data-accent="rose"] { --bg: #fbf7f8; --surface-2: #f5eef1; --hover: #f0e7eb; --selected: #f9dbe8; --line: #e9dfe3; --accent: #be185d; --accent-strong: #9d174d; --accent-soft: #fce7f0; --on-accent: #ffffff; }
+:root[data-accent="slate"] { --bg: #f6f7f9; --surface-2: #eef0f3; --hover: #e8ebef; --selected: #dbe2ea; --line: #dde1e6; --accent: #475569; --accent-strong: #334155; --accent-soft: #e2e8f0; --on-accent: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="ocean"]:not([data-theme="light"]) { --bg: #0f131a; --surface: #161b24; --surface-2: #1e2530; --hover: #232b37; --selected: #1b3150; --line: #2b3442; --accent: #7ab4ff; --accent-strong: #a3cbff; --accent-soft: #1b3150; --on-accent: #0b2547; }
+  :root[data-accent="forest"]:not([data-theme="light"]) { --bg: #101410; --surface: #171d17; --surface-2: #1f271f; --hover: #253025; --selected: #1b3a1d; --line: #2d382d; --accent: #8bd18f; --accent-strong: #b0e3b3; --accent-soft: #1b3a1d; --on-accent: #0e2e10; }
+  :root[data-accent="plum"]:not([data-theme="light"]) { --bg: #131016; --surface: #1b161f; --surface-2: #241d29; --hover: #2a2230; --selected: #34204a; --line: #352b3c; --accent: #d3a6f0; --accent-strong: #e3c4f6; --accent-soft: #34204a; --on-accent: #2c1140; }
+  :root[data-accent="sunset"]:not([data-theme="light"]) { --bg: #151110; --surface: #1d1816; --surface-2: #27201d; --hover: #2e2622; --selected: #43251a; --line: #3a2f2a; --accent: #ffa36e; --accent-strong: #ffc29c; --accent-soft: #43251a; --on-accent: #3d1405; }
+  :root[data-accent="rose"]:not([data-theme="light"]) { --bg: #151012; --surface: #1d171a; --surface-2: #271f23; --hover: #2e2529; --selected: #44202f; --line: #3a2f34; --accent: #f9a8c9; --accent-strong: #fbc7dc; --accent-soft: #44202f; --on-accent: #3f0a22; }
+  :root[data-accent="slate"]:not([data-theme="light"]) { --bg: #111316; --surface: #181b20; --surface-2: #20242a; --hover: #262b32; --selected: #283242; --line: #30363e; --accent: #a8b8cc; --accent-strong: #c8d4e2; --accent-soft: #283242; --on-accent: #1a2230; }
+}
+:root[data-accent="ocean"][data-theme="dark"] { --bg: #0f131a; --surface: #161b24; --surface-2: #1e2530; --hover: #232b37; --selected: #1b3150; --line: #2b3442; --accent: #7ab4ff; --accent-strong: #a3cbff; --accent-soft: #1b3150; --on-accent: #0b2547; }
+:root[data-accent="forest"][data-theme="dark"] { --bg: #101410; --surface: #171d17; --surface-2: #1f271f; --hover: #253025; --selected: #1b3a1d; --line: #2d382d; --accent: #8bd18f; --accent-strong: #b0e3b3; --accent-soft: #1b3a1d; --on-accent: #0e2e10; }
+:root[data-accent="plum"][data-theme="dark"] { --bg: #131016; --surface: #1b161f; --surface-2: #241d29; --hover: #2a2230; --selected: #34204a; --line: #352b3c; --accent: #d3a6f0; --accent-strong: #e3c4f6; --accent-soft: #34204a; --on-accent: #2c1140; }
+:root[data-accent="sunset"][data-theme="dark"] { --bg: #151110; --surface: #1d1816; --surface-2: #27201d; --hover: #2e2622; --selected: #43251a; --line: #3a2f2a; --accent: #ffa36e; --accent-strong: #ffc29c; --accent-soft: #43251a; --on-accent: #3d1405; }
+:root[data-accent="rose"][data-theme="dark"] { --bg: #151012; --surface: #1d171a; --surface-2: #271f23; --hover: #2e2529; --selected: #44202f; --line: #3a2f34; --accent: #f9a8c9; --accent-strong: #fbc7dc; --accent-soft: #44202f; --on-accent: #3f0a22; }
+:root[data-accent="slate"][data-theme="dark"] { --bg: #111316; --surface: #181b20; --surface-2: #20242a; --hover: #262b32; --selected: #283242; --line: #30363e; --accent: #a8b8cc; --accent-strong: #c8d4e2; --accent-soft: #283242; --on-accent: #1a2230; }
+
+.theme-picks { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.theme-pick { display: grid; justify-items: center; gap: 6px; padding: 10px 12px; border: 2px solid var(--line); border-radius: 14px; background: var(--surface); cursor: pointer; font-size: .85rem; font-weight: 550; }
+.theme-pick:hover { background: var(--hover); }
+.theme-pick.on { border-color: var(--accent); }
+.theme-sample { display: flex; width: 72px; height: 36px; border-radius: 8px; overflow: hidden; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%); }
+.theme-sample span { flex: 1; }
+.theme-sample .a { flex: 1.2; }
+.theme-sample .c { flex: .5; }
+.menu-swatch { width: 16px; height: 16px; border-radius: 50%; flex: none; }
+.menu-item.on { font-weight: 650; }
+button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); border-radius: 50%; box-shadow: 0 0 0 1px var(--line); cursor: pointer; padding: 0; }
+.now-across { position: absolute; height: 1px; background: #ea4335; opacity: .35; pointer-events: none; z-index: 6; }
+
 /* ---- calendar: header */
 
 .main.calendar-view { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
@@ -686,9 +722,10 @@ body:not(.app-calendar) .app-link.contacts .icon, .app-calendar .app-link.calend
 .tg-ev .what { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .tg-ev .when, .tg-ev .where { opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tg-ev .what .when { font-weight: 400; }
+.tg-ev.short .what { white-space: nowrap; }
 .tg-ev .grip { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }
 .tg-ghost { position: absolute; left: 2px; right: 6px; border-radius: 6px; background: var(--accent); opacity: .3; pointer-events: none; }
-.now-line { position: absolute; height: 2px; background: #ea4335; pointer-events: none; z-index: 6; }
+.now-line { position: absolute; height: 2px; background: #ea4335; pointer-events: none; z-index: 7; }
 .now-line::before { content: ""; position: absolute; left: -6px; top: -5px; width: 12px; height: 12px; border-radius: 50%; background: #ea4335; }
 
 /* ---- calendar: schedule */
@@ -780,7 +817,7 @@ body:not(.app-calendar) .app-link.contacts .icon, .app-calendar .app-link.calend
 .reminder .input { width: auto; }
 .ev-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ev-pair .input { width: auto; }
-.cal-dot { width: 14px; height: 14px; border-radius: 4px; }
+
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .swatch-pick { width: 30px; height: 30px; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
 .swatch-pick.on { border-color: var(--text); box-shadow: inset 0 0 0 3px var(--surface); }
