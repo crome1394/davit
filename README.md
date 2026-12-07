@@ -1,18 +1,20 @@
 # Davit
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![CardDAV: RFC 6352](https://img.shields.io/badge/CardDAV-RFC%206352-0f766e)](docs/sync.md)
-[![CalDAV: RFC 4791](https://img.shields.io/badge/CalDAV-RFC%204791-0f766e)](docs/sync.md)
-[![vCard 3.0 and 4.0](https://img.shields.io/badge/vCard-3.0%20%7C%204.0-0f766e)](ARCHITECTURE.md)
-[![Platform: Linux](https://img.shields.io/badge/platform-Linux-informational?logo=linux&logoColor=white)](docs/deploy.md)
-[![Database: SQLite](https://img.shields.io/badge/database-SQLite-003B57?logo=sqlite&logoColor=white)](ARCHITECTURE.md)
-[![Self-hosted](https://img.shields.io/badge/self--hosted-yes-2ea44f)](docs/deploy.md)
-[![No JavaScript dependencies](https://img.shields.io/badge/JS%20dependencies-none-2ea44f)](AGENTS.md)
+<img src="web/favicon.svg" width="96" align="right" alt="">
 
 A self-hosted contacts and calendar server. Your address book and your
 calendars live on your own machine, sync with your phone over CardDAV and
 CalDAV, and have a web interface for everything else.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![CardDAV: RFC 6352](https://img.shields.io/badge/CardDAV-RFC%206352-6D28D9)](docs/sync.md)
+[![CalDAV: RFC 4791](https://img.shields.io/badge/CalDAV-RFC%204791-6D28D9)](docs/sync.md)
+[![vCard 3.0 and 4.0](https://img.shields.io/badge/vCard-3.0%20%7C%204.0-6D28D9)](ARCHITECTURE.md)
+[![Platform: Linux](https://img.shields.io/badge/platform-Linux-informational?logo=linux&logoColor=white)](docs/deploy.md)
+[![Database: SQLite](https://img.shields.io/badge/database-SQLite-003B57?logo=sqlite&logoColor=white)](ARCHITECTURE.md)
+[![Self-hosted](https://img.shields.io/badge/self--hosted-yes-2ea44f)](docs/deploy.md)
+[![No JavaScript dependencies](https://img.shields.io/badge/JS%20dependencies-none-2ea44f)](AGENTS.md)
 
 ![The contact list](docs/screenshots/contacts.png)
 

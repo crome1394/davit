@@ -6,6 +6,12 @@ All notable changes to Davit. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The icon (browser tab, header, sign-in page and notifications) is deep violet
+  instead of teal, so it is easier to tell apart from other apps. The
+  default accent colour is unchanged.
+
 ### Security
 
 - Connections are limited: at most 256 open at once, 150 seconds to send a
