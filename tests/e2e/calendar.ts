@@ -105,7 +105,14 @@ check("only that occurrence changed", JSON.stringify(names) === JSON.stringify([
 
 // ---- dragging an event an hour later
 const flight = await p.evaluateHandle(() => [...document.querySelectorAll(".tg-ev")].find((x) => x.textContent!.includes("Lisbon")));
+// The grid opens scrolled to just before the current time when the week
+// holds today, so in the afternoon a morning event is out of sight behind
+// the header. Bring it into view first, as a person would.
+await flight.asElement()!.evaluate((e) => e.scrollIntoView({ block: "center" }));
+await sleep(200);
 const box = (await flight.asElement()!.boundingBox())!;
+check("the event to drag is in view, not under the header", await p.evaluate((x, y) =>
+  !!(document.elementFromPoint(x, y) as HTMLElement | null)?.closest(".tg-ev"), box.x + box.width / 2, box.y + 10));
 await p.mouse.move(box.x + box.width / 2, box.y + 10);
 await p.mouse.down();
 await p.mouse.move(box.x + box.width / 2, box.y + 34, { steps: 4 });

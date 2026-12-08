@@ -46,6 +46,10 @@ All notable changes to Davit. The format follows
 
 ### Fixed
 
+- The calendar browser test of dragging an event failed when run in the
+  afternoon: the week view opens scrolled to the current time, which hid
+  the morning event under the header. The test now brings the event into
+  view first. Dragging itself was never broken.
 - Editing a contact that has a display name but no separate first and last
   name (some apps write only that) no longer replaces the name with its
   company, email address or phone number, and such a contact can be saved
