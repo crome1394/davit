@@ -247,7 +247,10 @@ Settings are grouped down the left: **General** (account, appearance,
 security, phone sync) is shared by contacts and calendar; **Contacts** and
 **Calendar** hold each app's own; **Administration** is for the
 administrator. The gear in the top bar opens the group of the app you are
-in. The colour theme (seven, each light and dark) is under **Appearance**.
+in. The colour theme (seven, each light and dark) is under **Appearance**,
+with **Start page**: whether Davit opens on contacts or the calendar when
+you go to its address (a link to a particular page still opens that
+page).
 
 ## Server (administrators)
 

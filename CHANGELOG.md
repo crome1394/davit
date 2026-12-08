@@ -8,6 +8,8 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Settings → Appearance → Start page** chooses whether Davit opens on
+  contacts or the calendar.
 - Filter the contact list on any field (**Filter** above the list):
   contains, doesn't contain, is, starts with, is empty, isn't empty, plus
   starred and photo. Conditions show as chips and combine with the labels

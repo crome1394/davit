@@ -642,6 +642,8 @@ async function start() {
   };
   setInterval(refresh, 45000);
   window.addEventListener('focus', refresh);
+  // Opened at the bare address: start in the app chosen in Settings.
+  if (['', '#', '#/'].includes(location.hash) && setting('startApp', 'contacts') === 'calendar') history.replaceState(null, '', calendarHome());
   await onRoute();
   await loadContacts();
 }

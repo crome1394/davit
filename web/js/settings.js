@@ -515,7 +515,10 @@ async function appearance(redraw) {
   const clock = h('select', { class: 'input', onchange: async () => { await saveSettings({ clock: clock.value }); redraw(); } },
     [['auto', `Match my device (${sample(['h11', 'h12'].includes(new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle))})`], ['12', '12-hour (2:30pm)'], ['24', '24-hour (14:30)']]
       .map(([v, t]) => h('option', { value: v, selected: setting('clock', 'auto') === v }, t)));
+  const start = h('select', { class: 'input', 'aria-label': 'Open Davit on', onchange: () => saveSettings({ startApp: start.value }) },
+    [['contacts', 'Contacts'], ['calendar', 'Calendar']].map(([v, t]) => h('option', { value: v, selected: setting('startApp', 'contacts') === v }, t)));
   return [
+    card('Start page', field('Open Davit on', start, 'Where Davit opens when you go to its address. A link to a particular page still opens that page. It follows your account.')),
     card('Colour theme',
       h('p', { class: 'hint' }, 'The accent colour of all of Davit, contacts and calendar, in light and dark mode. It follows your account, so every browser shows the same.'),
       themes),

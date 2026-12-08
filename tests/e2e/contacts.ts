@@ -673,6 +673,28 @@ await sleep(300);
   await clearAll();
 }
 
+// ---- start page: contacts or calendar
+{
+  await p.goto(`${BASE}/#/settings/appearance`);
+  await p.waitForSelector('select[aria-label="Open Davit on"]');
+  await p.select('select[aria-label="Open Davit on"]', "calendar");
+  await sleep(600);
+  await p.goto(`${BASE}/`, { waitUntil: "load" });
+  await sleep(1200);
+  check("the bare address opens the calendar when chosen", (await p.evaluate(() => location.hash)).startsWith("#/calendar"), await p.evaluate(() => location.hash));
+  check("and the calendar is on screen", !!(await p.$(".app-calendar")) || (await p.evaluate(() => document.body.classList.contains("app-calendar"))));
+  await p.goto(`${BASE}/#/starred`, { waitUntil: "load" });
+  await sleep(800);
+  check("a link to a page still opens that page", (await p.evaluate(() => location.hash)) === "#/starred");
+  await p.goto(`${BASE}/#/settings/appearance`);
+  await p.waitForSelector('select[aria-label="Open Davit on"]');
+  await p.select('select[aria-label="Open Davit on"]', "contacts");
+  await sleep(600);
+  await p.goto(`${BASE}/`, { waitUntil: "load" });
+  await p.waitForSelector(".row[data-id]");
+  check("back to contacts as the start page", !(await p.evaluate(() => location.hash)).startsWith("#/calendar"));
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);
