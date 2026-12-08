@@ -215,7 +215,10 @@ function visibleContacts() {
 
 // The columns the list can show after the name, in the order offered.
 // `x` reads the extra fields the server indexes for the list.
-const x = (key) => (c) => (c.extra && c.extra[key]) || '';
+const x = (key) => (c) => {
+  const v = c.extra && c.extra[key];
+  return Array.isArray(v) ? v.join(', ') : v || '';
+};
 const COLUMNS = {
   email: { label: 'Email', width: 2, value: (c) => c.emails[0] || '' },
   emails: { label: 'All emails', width: 2.4, value: (c) => c.emails.join(', ') },

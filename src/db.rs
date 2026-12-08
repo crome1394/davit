@@ -237,27 +237,46 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch(&format!("BEGIN;{}PRAGMA user_version = 5;COMMIT;", crate::mail::SCHEMA))?;
     }
     if version < 6 {
-        // More fields for the contact list's columns, read from each stored
-        // card. Only the index changes: card text, revisions and ETags stay
-        // as they are, so phones see nothing new.
-        atomic(conn, || {
-            conn.execute_batch("ALTER TABLE cards ADD COLUMN extra TEXT NOT NULL DEFAULT '{}';")?;
-            let cards = conn
-                .prepare("SELECT id, vcard FROM cards")?
-                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let mut st = conn.prepare("UPDATE cards SET extra = ?2 WHERE id = ?1")?;
-            for (id, text) in cards {
-                // A card that cannot be read keeps the empty default.
-                if let Ok(card) = vcard::parse_one(&text) {
-                    st.execute(params![id, contact::index(&card).extra])?;
-                }
-            }
-            conn.execute_batch("PRAGMA user_version = 6;")?;
-            Ok::<(), anyhow::Error>(())
-        })?;
+        // More fields for the contact list's columns and filters; filled
+        // in just below by `refresh_list_extra`.
+        conn.execute_batch(
+            "BEGIN;
+            ALTER TABLE cards ADD COLUMN extra TEXT NOT NULL DEFAULT '{}';
+            PRAGMA user_version = 6;
+            COMMIT;",
+        )?;
     }
+    refresh_list_extra(conn)?;
     Ok(())
+}
+
+/// Recomputes every card's list fields (`cards.extra`) when the kind of
+/// fields Davit lists has changed since they were written. Only that index
+/// column changes: card text, revisions and entity tags stay as they are, so sync
+/// clients see nothing new. All or nothing.
+fn refresh_list_extra(conn: &Connection) -> Result<()> {
+    let want = contact::LIST_EXTRA_VERSION.to_string();
+    if conn.query_row("SELECT value FROM meta WHERE key = 'list_extra_version'", [], |r| r.get::<_, String>(0)).optional()?.as_deref() == Some(want.as_str()) {
+        return Ok(());
+    }
+    atomic(conn, || {
+        let cards = conn
+            .prepare("SELECT id, vcard FROM cards")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut st = conn.prepare("UPDATE cards SET extra = ?2 WHERE id = ?1")?;
+        for (id, text) in cards {
+            // A card that cannot be read keeps what it had.
+            if let Ok(card) = vcard::parse_one(&text) {
+                st.execute(params![id, contact::index(&card).extra])?;
+            }
+        }
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES ('list_extra_version', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [&want],
+        )?;
+        Ok::<(), anyhow::Error>(())
+    })
 }
 
 // ---------------------------------------------------------------- users
@@ -1467,7 +1486,7 @@ mod tests {
         put_card(&conn, book, "b.vcf", &card("u2", "Bob"), "test").unwrap();
         let before = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
         let rev: i64 = conn.query_row("SELECT rev FROM addressbooks WHERE id = ?1", [book], |r| r.get(0)).unwrap();
-        conn.execute_batch("ALTER TABLE cards DROP COLUMN extra; PRAGMA user_version = 5;").unwrap();
+        conn.execute_batch("ALTER TABLE cards DROP COLUMN extra; DELETE FROM meta; PRAGMA user_version = 5;").unwrap();
         migrate(&conn).unwrap();
         let after = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
         assert_eq!((after.vcard.as_str(), after.etag.as_str()), (text, before.etag.as_str()), "card text and ETag unchanged");
@@ -1477,11 +1496,30 @@ mod tests {
         let ada = list.iter().find(|c| c.name == "Ada").unwrap();
         assert_eq!(ada.extra["nickname"], "Countess");
         assert_eq!(ada.extra["birthday"], "1815-12-10");
-        assert_eq!(ada.extra["city"], "London");
-        assert_eq!(ada.extra["address"], "1 Main St, London, UK");
+        assert_eq!(ada.extra["city"], serde_json::json!(["London"]));
+        assert_eq!(ada.extra["address"], serde_json::json!(["1 Main St, London, UK"]));
         let bob = list.iter().find(|c| c.name == "Bob").unwrap();
-        assert_eq!(bob.extra, serde_json::json!({}), "nothing filled in, nothing listed");
+        assert_eq!(bob.extra, serde_json::json!({ "family": "Bob" }), "only what is filled in is listed");
         migrate(&conn).unwrap();
+    }
+
+    #[test]
+    fn list_fields_written_by_an_older_davit_are_recomputed_once() {
+        let (conn, book) = setup();
+        put_card(&conn, book, "a.vcf", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u1\r\nFN:Ada\r\nN:Lovelace;Ada;Byron;;\r\nEND:VCARD\r\n", "test").unwrap();
+        let before = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
+        // As an older version left it: fewer fields, older version number.
+        conn.execute_batch("UPDATE cards SET extra = '{\"nickname\":\"old\"}'; UPDATE meta SET value = '1' WHERE key = 'list_extra_version';").unwrap();
+        migrate(&conn).unwrap();
+        let list = summaries(&conn, book).unwrap();
+        assert_eq!(list[0].extra["middle"], "Byron");
+        assert!(list[0].extra.get("nickname").is_none(), "{}", list[0].extra);
+        let after = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
+        assert_eq!((after.vcard, after.etag), (before.vcard, before.etag), "the card itself is untouched");
+        // Up to date now: a second start leaves the column alone.
+        conn.execute_batch("UPDATE cards SET extra = '{}';").unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(summaries(&conn, book).unwrap()[0].extra, serde_json::json!({}));
     }
 
     #[test]

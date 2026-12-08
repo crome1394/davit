@@ -117,9 +117,12 @@ The derived columns (`name`, `emails`, `search`, …) are recomputed from the
 text on every write by `contact::index`. They are a cache: the text is the
 truth. `cards.extra` (schema 6) is a JSON object of the further fields the
 list can show as columns (nickname, birthday, address, city, website,
-notes, …), holding only those that are filled in; schema step 6 fills it
-from the stored text without changing any card, revision or ETag. Which
-columns the list shows is the `columns` UI setting.
+notes, …) and filter on (`web/js/filters.js`), holding only those that are
+filled in. `db::refresh_list_extra` rewrites it from the stored text at
+start whenever `contact::LIST_EXTRA_VERSION` differs from the one in
+`meta`, so adding a field means raising that number, not a schema step;
+it changes no card, revision or ETag. Which columns the list shows is the
+`columns` UI setting.
 
 ## Sync
 

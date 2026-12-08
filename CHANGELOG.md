@@ -8,6 +8,11 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- Filter the contact list on any field (**Filter** above the list):
+  contains, doesn't contain, is, starts with, is empty, isn't empty, plus
+  starred and photo. Conditions show as chips and combine with the labels
+  filter. The server re-indexes the list fields once at start to include
+  every field; contacts are not changed.
 - Filter the contact list by label (any or all of several, or contacts
   without a label) with the **Labels** button above the list.
 - Previous and next arrows on a contact's page go through the contacts in

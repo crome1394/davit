@@ -17,8 +17,16 @@ all.
 
 The **Labels** button above the list filters it by label: tick one or
 more, and choose whether a contact needs any of them or all of them;
-**No label** finds contacts without one. Filters stay while you open
-contacts and come back, until you clear them or close the tab.
+**No label** finds contacts without one. **Filter** adds a condition on
+any field: a name part, email, phone, company, job title, department,
+any part of an address, birthday or other dates, website, chat, related
+people, custom fields, notes, starred or photo. A condition is
+*contains*, *doesn't contain*, *is*, *starts with*, *is empty* or *isn't
+empty*. Case and accents don't matter, phone numbers compare by their
+digits, and dates also match by month name ("december"). Each condition
+shows as a chip: click it to change it, × to remove it. A contact must
+pass every condition (and the labels filter). Filters stay while you
+open contacts and come back, until you clear them or close the tab.
 
 The list's ⋮ menu chooses sorting by first or last name. **Choose
 columns…** (also the button at the right end of the column headings)

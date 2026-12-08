@@ -595,6 +595,84 @@ await sleep(300);
   check("clear filters shows everyone again", (await listed()).length === all.length && !(await p.$(".filter-btn.active")));
 }
 
+// ---- filter the list on any field
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  type C = { id: number; name: string; emails: string[]; phones: string[]; org: string; starred: boolean; extra: Record<string, string | string[]> };
+  const all: C[] = await p.evaluate(async () => {
+    const book = (await (await fetch("/api/session")).json()).books[0].id;
+    return (await (await fetch(`/api/books/${book}/contacts`)).json()).contacts;
+  });
+  const listed = () => p.$$eval(".list > .row[data-id]", (els) => [...new Set(els.map((e) => Number((e as HTMLElement).dataset.id)))].sort((a, b) => a - b));
+  const want = (pred: (c: C) => boolean) => all.filter(pred).map((c) => c.id).sort((a, b) => a - b);
+  const same = async (pred: (c: C) => boolean) => JSON.stringify(await listed()) === JSON.stringify(want(pred));
+  const addFilter = async (field: string, op: string, value = "") => {
+    await p.click('.filter-btn[title="Filter by any field"]');
+    await p.waitForSelector(".filter-form");
+    await p.select('.filter-form select[aria-label="Field"]', field);
+    await p.select('.filter-form select[aria-label="Condition"]', op);
+    if (value) await p.type('.filter-form input[aria-label="Text"]', value);
+    await shot("filter-form");
+    await clickText(".filter-form .btn", "Add");
+    await sleep(300);
+  };
+  const clearAll = async () => { await clickText(".filterbar .btn", "Clear filters"); await sleep(300); };
+
+  await addFilter("email", "contains", "EXAMPLE.ORG");
+  check("email contains, ignoring case", await same((c) => c.emails.some((e) => e.toLowerCase().includes("example.org"))), JSON.stringify(await listed()));
+  check("the filter shows as a chip", (await text(".filter-chip")).includes('Email contains "EXAMPLE.ORG"'));
+  await shot("field-filter");
+  await addFilter("city", "is", "london");
+  check("two filters must both match", await same((c) => c.emails.some((e) => e.toLowerCase().includes("example.org")) && ((c.extra.city as string[]) || []).some((x) => x.toLowerCase() === "london")));
+  // Change the first one by clicking its chip.
+  await p.click(".filter-chip-text");
+  await p.waitForSelector(".filter-form");
+  await p.select('.filter-form select[aria-label="Condition"]', "excludes");
+  await clickText(".filter-form .btn", "Apply");
+  await sleep(300);
+  check("a chip can be changed", (await text(".filter-chip")).includes("doesn't contain"));
+  await p.click('.filter-chip .icon-btn');
+  await sleep(300);
+  check("a chip's x removes it", (await p.$$(".filter-chip")).length === 1);
+  await clearAll();
+
+  await addFilter("birthday", "filled");
+  check("birthday isn't empty", await same((c) => !!c.extra.birthday));
+  await clearAll();
+  await addFilter("birthday", "contains", "december");
+  check("dates match by month name", await same((c) => /-12-/.test(String(c.extra.birthday || ""))));
+  await clearAll();
+  await addFilter("phone", "contains", "(555) 0100");
+  check("phones match by their digits", await same((c) => c.phones.some((x) => x.replace(/\D/g, "").includes("5550100"))), JSON.stringify(await listed()));
+  await clearAll();
+  await addFilter("company", "empty");
+  check("company is empty", await same((c) => !c.org));
+  await clearAll();
+  await addFilter("starred", "yes");
+  check("starred contacts", await same((c) => c.starred));
+  await clearAll();
+  await addFilter("notes", "contains", "a");
+  check("notes are searchable", await same((c) => String(c.extra.notes || "").toLowerCase().includes("a")));
+  // With the labels filter too.
+  await p.click('.filter-btn[title="Filter by label"]');
+  await p.waitForSelector(".filter-menu");
+  await p.evaluate(() => {
+    const row = [...document.querySelectorAll(".filter-check")].find((r) => r.textContent!.trim() === "Work")!;
+    (row.querySelector("input") as HTMLInputElement).click();
+  });
+  await sleep(300);
+  await p.keyboard.press("Escape");
+  check("field filters and labels combine", await same((c) => String(c.extra.notes || "").toLowerCase().includes("a") && (c as unknown as { labels: string[] }).labels.includes("Work")));
+  await clearAll();
+  check("all filters cleared", (await listed()).length === all.length && !(await p.$(".filter-chip")));
+  // A field the old list did not know: middle name, after an edit.
+  await addFilter("middle", "filled");
+  check("middle name can be filtered", await same((c) => !!c.extra.middle));
+  await clearAll();
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);

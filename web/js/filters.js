@@ -1,18 +1,69 @@
-// Filters for the contact list: by label, kept for the browser tab's
-// session so they survive opening a contact and coming back.
+// Filters for the contact list: by label, and conditions on any field
+// ("Email contains gmail", "Birthday isn't empty"). Kept for the browser
+// tab's session so they survive opening a contact and coming back.
 
-import { h, add, clear, icon, menu, button } from './dom.js';
+import { h, add, clear, icon, menu, closeMenu, button, iconButton, prettyDate } from './dom.js';
 import { state } from './app.js';
 
 const NONE = '\u0000none'; // "contacts without any label"
 const KEY = 'davit.filters';
 
+// The fields a condition can test. `get` gives a contact's values for the
+// field as a list; `extra` holds what the server indexes for the list.
+const ex = (key) => (c) => {
+  const v = c.extra && c.extra[key];
+  return Array.isArray(v) ? v : v ? [v] : [];
+};
+const one = (v) => (v ? [v] : []);
+const withDates = (get) => (c) => get(c).flatMap((d) => [d, prettyDate(d)]);
+export const FIELDS = {
+  name: { label: 'Display name', get: (c) => one(c.name) },
+  given: { label: 'First name', get: ex('given') },
+  middle: { label: 'Middle name', get: ex('middle') },
+  family: { label: 'Last name', get: ex('family') },
+  prefix: { label: 'Prefix', get: ex('prefix') },
+  suffix: { label: 'Suffix', get: ex('suffix') },
+  nickname: { label: 'Nickname', get: ex('nickname') },
+  phonetic: { label: 'Phonetic name', get: ex('phonetic') },
+  email: { label: 'Email', get: (c) => c.emails },
+  phone: { label: 'Phone', get: (c) => c.phones, digits: true },
+  company: { label: 'Company', get: (c) => one(c.org) },
+  title: { label: 'Job title', get: (c) => one(c.title) },
+  department: { label: 'Department', get: ex('department') },
+  address: { label: 'Address', get: ex('address') },
+  city: { label: 'City', get: ex('city') },
+  region: { label: 'State or province', get: ex('region') },
+  postcode: { label: 'Postal code', get: ex('postcode') },
+  country: { label: 'Country', get: ex('country') },
+  birthday: { label: 'Birthday', get: withDates(ex('birthday')) },
+  dates: { label: 'Birthday and dates', get: withDates(ex('dates')) },
+  website: { label: 'Website', get: ex('website') },
+  chat: { label: 'Chat', get: ex('chat') },
+  related: { label: 'Related people', get: ex('related') },
+  custom: { label: 'Custom fields', get: ex('custom') },
+  notes: { label: 'Notes', get: ex('notes') },
+  starred: { label: 'Starred', flag: (c) => c.starred },
+  photo: { label: 'Photo', flag: (c) => c.hasPhoto },
+};
+
+export const OPS = {
+  contains: { label: 'contains', value: true },
+  excludes: { label: "doesn't contain", value: true },
+  is: { label: 'is', value: true },
+  starts: { label: 'starts with', value: true },
+  empty: { label: 'is empty' },
+  filled: { label: "isn't empty" },
+};
+const FLAG_OPS = { yes: { label: 'yes' }, no: { label: 'no' } };
+const opsFor = (field) => (FIELDS[field]?.flag ? FLAG_OPS : OPS);
+
 function load() {
   try {
     const f = JSON.parse(sessionStorage.getItem(KEY) || '{}');
-    return { labels: Array.isArray(f.labels) ? f.labels : [], labelMode: f.labelMode === 'all' ? 'all' : 'any' };
+    const conditions = Array.isArray(f.conditions) ? f.conditions.filter((c) => c && FIELDS[c.field] && opsFor(c.field)[c.op]) : [];
+    return { labels: Array.isArray(f.labels) ? f.labels : [], labelMode: f.labelMode === 'all' ? 'all' : 'any', conditions };
   } catch {
-    return { labels: [], labelMode: 'any' };
+    return { labels: [], labelMode: 'any', conditions: [] };
   }
 }
 
@@ -23,17 +74,52 @@ function save() {
 }
 
 /** Whether any filter is narrowing the list. */
-export const filtering = () => filters.labels.length > 0;
+export const filtering = () => filters.labels.length > 0 || filters.conditions.length > 0;
 
 export function clearFilters() {
   filters.labels = [];
+  filters.conditions = [];
   save();
 }
 
 const lower = (s) => s.toLowerCase();
+// Case and accents do not matter: "jose" finds "José".
+const fold = (s) => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+const digitsOf = (s) => String(s).replace(/\D/g, '');
+
+/** Whether contact `c` passes one condition. */
+function passes(c, { field, op, value }) {
+  const f = FIELDS[field];
+  if (f.flag) return op === 'yes' ? !!f.flag(c) : !f.flag(c);
+  const vals = f.get(c).map(String).filter((v) => v.trim());
+  if (op === 'empty') return !vals.length;
+  if (op === 'filled') return vals.length > 0;
+  const q = fold(value);
+  if (!q) return true;
+  // Phone numbers compare by their digits when the search has some.
+  const byDigits = f.digits && digitsOf(value).length >= 3;
+  const norm = byDigits ? digitsOf : fold;
+  const want = byDigits ? digitsOf(value) : q;
+  const test = {
+    contains: (v) => norm(v).includes(want),
+    excludes: (v) => norm(v).includes(want),
+    is: (v) => norm(v) === want,
+    starts: (v) => norm(v).startsWith(want),
+  }[op];
+  const hit = vals.some(test);
+  return op === 'excludes' ? !hit : hit;
+}
+
+/** "Email contains gmail", for a chip. */
+function describe({ field, op, value }) {
+  const f = FIELDS[field];
+  if (f.flag) return op === 'yes' ? f.label : `Not ${f.label.toLowerCase()}`;
+  return `${f.label} ${OPS[op].label}${OPS[op].value ? ` "${value}"` : ''}`;
+}
 
 /** The contacts in `list` that pass every filter. */
 export function applyFilters(list) {
+  if (filters.conditions.length) list = list.filter((c) => filters.conditions.every((k) => passes(c, k)));
   // A label that no longer exists (renamed or deleted) is dropped.
   const known = new Set(state.labels.map(lower));
   const wanted = filters.labels.filter((l) => l === NONE || known.has(lower(l)));
@@ -73,6 +159,41 @@ function labelPicker(anchor, onChange) {
   menu(anchor, [{ node: body }]);
 }
 
+/** The form for a new condition, or for changing condition `at`. */
+function conditionForm(anchor, onChange, at = -1) {
+  const cur = at >= 0 ? filters.conditions[at] : { field: 'email', op: 'contains', value: '' };
+  const field = h('select', { class: 'input', 'aria-label': 'Field' },
+    Object.entries(FIELDS).map(([k, f]) => h('option', { value: k, selected: k === cur.field }, f.label)));
+  const op = h('select', { class: 'input', 'aria-label': 'Condition' });
+  const value = h('input', { class: 'input', placeholder: 'Text', 'aria-label': 'Text', value: cur.value || '', autocomplete: 'off' });
+  const fillOps = (keep) => {
+    const ops = opsFor(field.value);
+    clear(op);
+    add(op, Object.entries(ops).map(([k, o]) => h('option', { value: k, selected: k === keep }, o.label)));
+    value.hidden = !(ops[op.value] && ops[op.value].value);
+  };
+  field.addEventListener('change', () => { fillOps(op.value); });
+  op.addEventListener('change', () => { value.hidden = !opsFor(field.value)[op.value].value; if (!value.hidden) value.focus(); });
+  fillOps(cur.op);
+  const submit = (ev) => {
+    ev.preventDefault();
+    const c = { field: field.value, op: op.value, value: value.hidden ? '' : value.value.trim() };
+    if (opsFor(c.field)[c.op].value && !c.value) { value.focus(); return; }
+    if (at >= 0) filters.conditions[at] = c; else filters.conditions.push(c);
+    save();
+    closeMenu();
+    onChange();
+  };
+  const form = h('form', { class: 'filter-form', onsubmit: submit },
+    h('div', { class: 'menu-title' }, at >= 0 ? 'Change filter' : 'Add a filter'),
+    field, op, value,
+    h('div', { class: 'filter-foot' },
+      at >= 0 ? button('Remove', () => { filters.conditions.splice(at, 1); save(); closeMenu(); onChange(); }, { kind: 'text' }) : null,
+      button(at >= 0 ? 'Apply' : 'Add', null, { type: 'submit', kind: 'primary' })));
+  menu(anchor, [{ node: form }]);
+  (value.hidden ? field : value).focus();
+}
+
 /** The bar above the list. `onChange` redraws the list. */
 export function filterBar(onChange) {
   const names = filters.labels.map((l) => (l === NONE ? 'No label' : l));
@@ -82,5 +203,10 @@ export function filterBar(onChange) {
       type: 'button', class: 'filter-btn' + (names.length ? ' active' : ''), title: 'Filter by label', 'aria-haspopup': 'true',
       onclick: (ev) => labelPicker(ev.currentTarget, onChange),
     }, icon('label'), h('span', {}, labelText), icon('down', 'small')),
+    filters.conditions.map((c, i) => h('span', { class: 'filter-chip' },
+      h('button', { type: 'button', class: 'filter-chip-text', title: 'Change this filter', onclick: (ev) => conditionForm(ev.currentTarget, onChange, i) }, describe(c)),
+      iconButton('x', `Remove filter: ${describe(c)}`, () => { filters.conditions.splice(i, 1); save(); onChange(); }))),
+    h('button', { type: 'button', class: 'filter-btn', title: 'Filter by any field', onclick: (ev) => conditionForm(ev.currentTarget, onChange) },
+      icon('filter'), h('span', {}, filters.conditions.length ? 'Add filter' : 'Filter')),
     filtering() ? button('Clear filters', () => { clearFilters(); onChange(); }, { kind: 'text' }) : null);
 }

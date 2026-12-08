@@ -792,32 +792,62 @@ pub struct Index {
     pub extra: String,
 }
 
+/// The version of what `list_extra` writes. Raising it makes the server
+/// recompute every card's list fields at start (`db::refresh_list_extra`).
+pub const LIST_EXTRA_VERSION: i64 = 2;
+
 /// The fields beyond name, email, phone, job and labels that the contact
-/// list can show as columns: the first of each, trimmed to fit a column.
+/// list can show as columns and filter on. Fields with several entries are
+/// lists; empty ones are left out.
 fn list_extra(v: &View) -> String {
-    let first = |items: &[Item]| items.iter().map(|i| i.value.trim()).find(|s| !s.is_empty()).unwrap_or("").to_string();
-    let birthday = v.dates.iter().find(|d| d.r#type == "birthday").map_or("", |d| d.value.trim());
-    let address = v.addresses.first();
-    let part = |f: fn(&Address) -> &str| address.map_or("", |a| f(a).trim()).to_string();
-    let one_line = address.map_or(String::new(), |a| {
-        [&a.street, &a.ext, &a.city, &a.region, &a.postcode, &a.country].iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+    let trim = |s: &str| s.trim().to_string();
+    let values = |items: &[Item]| items.iter().map(|i| trim(&i.value)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    let parts = |f: fn(&Address) -> &str| v.addresses.iter().map(|a| trim(f(a))).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    let lines = v.addresses.iter().map(|a| {
+        [&a.street, &a.ext, &a.pobox, &a.city, &a.region, &a.postcode, &a.country].iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
     });
-    let notes: String = v.notes.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    let birthday = v.dates.iter().find(|d| d.r#type == "birthday").map_or(String::new(), |d| trim(&d.value));
+    let custom = v.custom.iter().filter(|f| !f.value.trim().is_empty()).map(|f| format!("{}: {}", f.label.trim(), f.value.trim()));
+    let phonetic = [v.phonetic_given.trim(), v.phonetic_family.trim()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+    let notes: String = v.notes.trim().chars().take(2000).collect();
     let mut m = serde_json::Map::new();
+    let mut put = |k: &str, val: serde_json::Value| {
+        let empty = match &val {
+            serde_json::Value::String(s) => s.is_empty(),
+            serde_json::Value::Array(a) => a.is_empty(),
+            _ => false,
+        };
+        if !empty {
+            m.insert(k.into(), val);
+        }
+    };
     for (k, val) in [
-        ("nickname", v.nickname.trim().to_string()),
-        ("department", v.department.trim().to_string()),
-        ("birthday", birthday.to_string()),
-        ("address", one_line),
-        ("city", part(|a| &a.city)),
-        ("country", part(|a| &a.country)),
-        ("website", first(&v.urls)),
-        ("related", first(&v.related)),
+        ("prefix", trim(&v.prefix)),
+        ("given", trim(&v.given)),
+        ("middle", trim(&v.middle)),
+        ("family", trim(&v.family)),
+        ("suffix", trim(&v.suffix)),
+        ("nickname", trim(&v.nickname)),
+        ("phonetic", phonetic),
+        ("department", trim(&v.department)),
+        ("birthday", birthday),
         ("notes", notes),
     ] {
-        if !val.is_empty() {
-            m.insert(k.into(), val.into());
-        }
+        put(k, val.into());
+    }
+    for (k, val) in [
+        ("address", lines.filter(|l| !l.is_empty()).collect::<Vec<_>>()),
+        ("city", parts(|a| &a.city)),
+        ("region", parts(|a| &a.region)),
+        ("postcode", parts(|a| &a.postcode)),
+        ("country", parts(|a| &a.country)),
+        ("website", values(&v.urls)),
+        ("chat", values(&v.ims)),
+        ("related", values(&v.related)),
+        ("dates", values(&v.dates)),
+        ("custom", custom.collect()),
+    ] {
+        put(k, val.into());
     }
     serde_json::Value::Object(m).to_string()
 }

@@ -1106,3 +1106,9 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .filter-check input, .filter-mode input { margin: 0; accent-color: var(--accent); }
 .filter-check .icon { color: var(--muted); }
 .filter-foot { display: flex; justify-content: flex-end; padding: 4px 8px 0; border-top: 1px solid var(--line); margin-top: 4px; }
+.filter-form { display: grid; gap: 8px; padding: 4px 8px 6px; width: min(300px, 86vw); }
+.filter-form .menu-title { padding: 2px 4px; }
+.filter-form .filter-foot { gap: 6px; border-top: 0; padding: 2px 0 0; }
+.filter-chip { display: inline-flex; align-items: center; height: 32px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); max-width: 340px; }
+.filter-chip-text { border: 0; background: none; color: inherit; font: inherit; font-size: .88rem; font-weight: 600; padding: 0 2px 0 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-chip .icon-btn { width: 28px; height: 28px; color: inherit; margin-right: 2px; }
