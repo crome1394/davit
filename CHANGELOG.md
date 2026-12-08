@@ -50,6 +50,8 @@ All notable changes to Davit. The format follows
 
 ### Changed
 
+- Labels have the familiar label symbol (a tag with a pointed end, as in
+  Google Contacts) instead of a luggage tag.
 - The icon (browser tab, header, sign-in page and notifications) is deep violet
   instead of teal, so it is easier to tell apart from other apps. The
   default accent colour is unchanged.
