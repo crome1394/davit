@@ -2,7 +2,7 @@
 
 import { post } from './api.js';
 import {
-  h, add, clear, icon, iconButton, button, menu, showError, avatar, dialog, confirmDialog, promptDialog,
+  h, add, clear, icon, iconButton, button, menu, showError, avatar, dialog, confirmDialog, promptDialog, prettyDate, when,
 } from './dom.js';
 import {
   state, onChange, go, loadSession, loadContacts, chooseBook, sorted, labelCount, removeContacts, setStar,
@@ -201,6 +201,83 @@ function visibleContacts() {
   return sorted(list);
 }
 
+// ----------------------------------------------------------- columns
+
+// The columns the list can show after the name, in the order offered.
+// `x` reads the extra fields the server indexes for the list.
+const x = (key) => (c) => (c.extra && c.extra[key]) || '';
+const COLUMNS = {
+  email: { label: 'Email', width: 2, value: (c) => c.emails[0] || '' },
+  emails: { label: 'All emails', width: 2.4, value: (c) => c.emails.join(', ') },
+  phone: { label: 'Phone', width: 1.3, value: (c) => c.phones[0] || '' },
+  phones: { label: 'All phones', width: 2, value: (c) => c.phones.join(', ') },
+  job: { label: 'Job title and company', width: 1.7, value: (c) => [c.title, c.org].filter(Boolean).join(', ') },
+  company: { label: 'Company', width: 1.4, value: (c) => c.org },
+  title: { label: 'Job title', width: 1.4, value: (c) => c.title },
+  department: { label: 'Department', width: 1.3, value: x('department') },
+  labels: { label: 'Labels', width: 1.4, value: null },
+  nickname: { label: 'Nickname', width: 1.1, value: x('nickname') },
+  birthday: { label: 'Birthday', width: 1.5, value: (c) => (x('birthday')(c) ? prettyDate(x('birthday')(c)) : '') },
+  address: { label: 'Address', width: 2.2, value: x('address') },
+  city: { label: 'City', width: 1.1, value: x('city') },
+  country: { label: 'Country', width: 1.1, value: x('country') },
+  website: { label: 'Website', width: 1.6, value: x('website') },
+  related: { label: 'Related person', width: 1.3, value: x('related') },
+  notes: { label: 'Notes', width: 2.2, value: x('notes') },
+  modified: { label: 'Last changed', width: 1.2, value: (c) => (c.modified ? when(c.modified, { time: false }) : '') },
+};
+const DEFAULT_COLUMNS = ['email', 'phone', 'job', 'labels'];
+
+function columns() {
+  const chosen = setting('columns', DEFAULT_COLUMNS);
+  return Array.isArray(chosen) ? chosen.filter((k) => COLUMNS[k]) : DEFAULT_COLUMNS;
+}
+
+// Narrower windows show only the first three, then the first two.
+function setGrid(list, cols) {
+  const tmpl = (n) => ['minmax(180px, 2.2fr)', ...cols.slice(0, n).map((k) => `minmax(0, ${COLUMNS[k].width}fr)`), '116px'].join(' ');
+  list.style.setProperty('--cols', tmpl(cols.length));
+  list.style.setProperty('--cols-mid', tmpl(3));
+  list.style.setProperty('--cols-narrow', tmpl(2));
+}
+
+function cell(c, key, pos) {
+  const col = COLUMNS[key];
+  const cls = `cell col col-${key}${pos >= 3 ? ' late' : ''}${pos >= 2 ? ' later' : ''}`;
+  if (key === 'labels') {
+    return h('div', { class: cls }, c.labels.slice(0, 3).map((l) => h('span', { class: 'chip' }, l)), c.labels.length > 3 ? h('span', { class: 'chip' }, `+${c.labels.length - 3}`) : null);
+  }
+  const v = col.value(c);
+  return h('div', { class: cls, title: v || null }, v);
+}
+
+/** Choose and order the list's columns; saved with the account. */
+function columnsDialog() {
+  const order = [...columns(), ...Object.keys(COLUMNS).filter((k) => !columns().includes(k))];
+  const on = new Set(columns());
+  const list = h('div', { class: 'col-pick' });
+  const draw = () => {
+    clear(list);
+    order.forEach((k, i) => {
+      const box = h('input', { type: 'checkbox', checked: on.has(k), onchange: () => { if (box.checked) on.add(k); else on.delete(k); } });
+      add(list, h('div', { class: 'col-pick-row' },
+        h('label', { class: 'grow' }, box, h('span', {}, COLUMNS[k].label)),
+        iconButton('down', `Move ${COLUMNS[k].label} up`, () => { if (i > 0) { [order[i - 1], order[i]] = [order[i], order[i - 1]]; draw(); list.querySelectorAll('.col-up')[i - 1]?.focus(); } }, 'col-up'),
+        iconButton('down', `Move ${COLUMNS[k].label} down`, () => { if (i < order.length - 1) { [order[i + 1], order[i]] = [order[i], order[i + 1]]; draw(); list.querySelectorAll('.col-down')[i + 1]?.focus(); } }, 'col-down')));
+    });
+  };
+  draw();
+  dialog({
+    title: 'Columns',
+    body: [h('p', { class: 'hint' }, 'Choose what the list shows beside each name, and in what order. Narrow windows show the first three, then the first two.'), list],
+    actions: [
+      { label: 'Reset', run: () => { order.splice(0, order.length, ...DEFAULT_COLUMNS, ...Object.keys(COLUMNS).filter((k) => !DEFAULT_COLUMNS.includes(k))); on.clear(); DEFAULT_COLUMNS.forEach((k) => on.add(k)); draw(); return false; } },
+      { label: 'Cancel' },
+      { label: 'Save', kind: 'primary', run: () => { saveSettings({ columns: order.filter((k) => on.has(k)) }); return true; } },
+    ],
+  });
+}
+
 let shown = []; // the rows on screen, in order
 
 // The list's history entry remembers where it was scrolled to and which
@@ -248,7 +325,6 @@ function row(c, index) {
     cursor = index;
     renderMain({ keepScroll: true });
   };
-  const job = [c.title, c.org].filter(Boolean).join(', ');
   const open = (edit) => { leaveList(index); go(`#/c/${c.id}${edit ? '/edit' : ''}`); };
   const el = h('div', {
     class: 'row' + (selected ? ' selected' : ''), role: 'row', tabIndex: 0, 'data-id': c.id,
@@ -260,10 +336,7 @@ function row(c, index) {
     h('span', { class: 'pick', onclick: toggle, title: selected ? 'Deselect' : 'Select', role: 'checkbox', 'aria-checked': String(selected) },
       avatar(c), h('span', { class: 'tick' }, icon('check'))),
     h('span', { class: 'name-text' }, c.name || '(No name)')),
-  h('div', { class: 'cell email' }, c.emails[0] || ''),
-  h('div', { class: 'cell phone' }, c.phones[0] || ''),
-  h('div', { class: 'cell job' }, job),
-  h('div', { class: 'cell labels' }, c.labels.slice(0, 3).map((l) => h('span', { class: 'chip' }, l)), c.labels.length > 3 ? h('span', { class: 'chip' }, `+${c.labels.length - 3}`) : null),
+  columns().map((k, pos) => cell(c, k, pos)),
   h('div', { class: 'cell acts' },
     iconButton('star', c.starred ? 'Remove star' : 'Star', (ev) => { ev.stopPropagation(); setStar([c.id], !c.starred); }, c.starred ? 'starred' : 'unstarred'),
     iconButton('edit', 'Edit', (ev) => { ev.stopPropagation(); open(true); }, 'hover-only'),
@@ -339,6 +412,7 @@ function renderList() {
         { label: 'First name', checked: setting('sort', 'given') === 'given', run: () => saveSettings({ sort: 'given' }) },
         { label: 'Last name', checked: setting('sort', 'given') === 'family', run: () => saveSettings({ sort: 'family' }) },
         '-',
+        { label: 'Choose columns…', icon: 'settings', run: columnsDialog },
         { label: 'Export these contacts', icon: 'download', run: () => exportContacts(route.label || route.starred || state.query ? list.map((c) => c.id) : null) },
         { label: 'Refresh', icon: 'sync', run: () => loadContacts() },
       ])));
@@ -354,9 +428,13 @@ function renderList() {
       h('div', { class: 'empty-actions' }, button('Create contact', () => go('#/new'), { kind: 'primary', icon: 'plus' }),
         button('Import', () => importDialog(), { icon: 'upload' }), button('Connect a phone', () => go('#/settings/sync'), { icon: 'sync' }))));
   } else {
+    const cols = columns();
+    body.classList.add('columns');
+    setGrid(body, cols);
     add(body, h('div', { class: 'row cols', role: 'row' },
-      h('div', { class: 'cell name' }, 'Name'), h('div', { class: 'cell email' }, 'Email'), h('div', { class: 'cell phone' }, 'Phone'),
-      h('div', { class: 'cell job' }, 'Job title and company'), h('div', { class: 'cell labels' }, 'Labels'), h('div', { class: 'cell acts' })));
+      h('div', { class: 'cell name' }, 'Name'),
+      cols.map((k, pos) => h('div', { class: `cell col col-${k}${pos >= 3 ? ' late' : ''}${pos >= 2 ? ' later' : ''}` }, COLUMNS[k].label)),
+      h('div', { class: 'cell acts' }, iconButton('settings', 'Choose columns', columnsDialog, 'col-choose'))));
     // Starred contacts lead the full list, as a section of their own.
     const split = !state.query && !route.label && !route.starred;
     const stars = split ? list.filter((c) => c.starred) : [];

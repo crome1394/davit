@@ -8,6 +8,12 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- The contact list's columns can be chosen and reordered (**Choose
+  columns…**): besides email, phone, job and labels there are company, job
+  title, department, nickname, birthday, address, city, country, website,
+  related person, notes, all emails, all phones and last changed. The
+  database is upgraded on start (schema 6) to index these fields; contacts
+  themselves are not changed and phones see nothing new.
 - Labels for several selected contacts open a list that shows which labels
   all or some of them have, and can take a label away from all of them as
   well as give it. Changes apply together with **Apply**.

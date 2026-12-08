@@ -1023,3 +1023,30 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .label-pick-row input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
 .label-pick-row.changed { font-weight: 600; }
 .label-note { color: var(--muted); font-size: .85rem; }
+
+/* The contact list's chosen columns (main.js setGrid) */
+.columns > .row { grid-template-columns: var(--cols); }
+.cell.col { color: var(--muted); }
+.row.cols .cell.col { color: inherit; }
+.row:not(.cols) .cell.col-labels { display: flex; gap: 4px; }
+.cell.col-labels .chip { flex: none; }
+.row.cols .icon-btn.col-choose { width: 28px; height: 28px; color: var(--muted); }
+.col-pick { display: grid; gap: 2px; max-height: 56vh; overflow: auto; margin-top: 8px; }
+.col-pick-row { display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 8px; }
+.col-pick-row:hover { background: var(--hover); }
+.col-pick-row label { display: flex; align-items: center; gap: 10px; padding: 6px 4px; cursor: pointer; }
+.col-pick-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.col-pick-row .col-up .icon { transform: rotate(180deg); }
+.col-pick-row:first-child .col-up, .col-pick-row:last-child .col-down { visibility: hidden; }
+@media (max-width: 1180px) {
+  .columns > .row { grid-template-columns: var(--cols-mid); }
+  .columns .cell.col.late { display: none !important; }
+}
+@media (max-width: 940px) {
+  .columns > .row { grid-template-columns: var(--cols-narrow); }
+  .columns .cell.col.later { display: none !important; }
+}
+@media (max-width: 760px) {
+  .columns > .row { grid-template-columns: minmax(0, 1fr) 84px; }
+  .columns .cell.col { display: none !important; }
+}

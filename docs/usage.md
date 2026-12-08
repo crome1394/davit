@@ -15,7 +15,14 @@ With contacts selected, the bar
 at the top applies labels, merges, stars, exports, moves or deletes them
 all.
 
-The list's ⋮ menu chooses sorting by first or last name. The strip of
+The list's ⋮ menu chooses sorting by first or last name. **Choose
+columns…** (also the button at the right end of the column headings)
+picks what the list shows beside each name and in what order: email,
+phone, job title and company, labels, and also all emails or phones,
+company, job title, department, nickname, birthday, address, city,
+country, website, related person, notes and when the contact last
+changed. The choice is kept with your account. Narrower windows show the
+first three, then the first two. The strip of
 letters down the right edge jumps to that letter; **#** is for names that
 start with a digit or symbol.
 

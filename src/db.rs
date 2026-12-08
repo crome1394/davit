@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::contact;
 use crate::vcard;
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// Earlier versions of one card kept for the "History" list.
 const HISTORY_PER_CARD: i64 = 25;
@@ -235,6 +235,27 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     if version < 5 {
         // Each account's mail settings, for invitations.
         conn.execute_batch(&format!("BEGIN;{}PRAGMA user_version = 5;COMMIT;", crate::mail::SCHEMA))?;
+    }
+    if version < 6 {
+        // More fields for the contact list's columns, read from each stored
+        // card. Only the index changes: card text, revisions and ETags stay
+        // as they are, so phones see nothing new.
+        atomic(conn, || {
+            conn.execute_batch("ALTER TABLE cards ADD COLUMN extra TEXT NOT NULL DEFAULT '{}';")?;
+            let cards = conn
+                .prepare("SELECT id, vcard FROM cards")?
+                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut st = conn.prepare("UPDATE cards SET extra = ?2 WHERE id = ?1")?;
+            for (id, text) in cards {
+                // A card that cannot be read keeps the empty default.
+                if let Ok(card) = vcard::parse_one(&text) {
+                    st.execute(params![id, contact::index(&card).extra])?;
+                }
+            }
+            conn.execute_batch("PRAGMA user_version = 6;")?;
+            Ok::<(), anyhow::Error>(())
+        })?;
     }
     Ok(())
 }
@@ -931,6 +952,8 @@ pub struct Summary {
     pub has_photo: bool,
     pub search: String,
     pub modified: i64,
+    /// Fields for optional list columns (`contact::Index::extra`).
+    pub extra: serde_json::Value,
 }
 
 fn lines(s: &str) -> Vec<String> {
@@ -939,8 +962,8 @@ fn lines(s: &str) -> Vec<String> {
 
 pub fn summaries(conn: &Connection, book_id: i64) -> Result<Vec<Summary>> {
     let mut st = conn.prepare(
-        "SELECT id, uid, etag, name, sort_given, sort_family, org, title, emails, phones, labels, starred, has_photo, search, modified
-         FROM cards WHERE book_id = ?1 AND is_group = 0",
+        "SELECT id, uid, etag, name, sort_given, sort_family, org, title, emails, phones, labels, starred, has_photo, search, modified,
+         extra FROM cards WHERE book_id = ?1 AND is_group = 0",
     )?;
     let rows = st
         .query_map([book_id], |r| {
@@ -960,6 +983,8 @@ pub fn summaries(conn: &Connection, book_id: i64) -> Result<Vec<Summary>> {
                 has_photo: r.get(12)?,
                 search: r.get(13)?,
                 modified: r.get(14)?,
+                // Written by `contact::index`; anything unreadable shows as no extra fields.
+                extra: serde_json::from_str(&r.get::<_, String>(15)?).unwrap_or_default(),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1056,22 +1081,24 @@ pub fn put_card(conn: &Connection, book_id: i64, href: &str, text: &str, source:
         remember(conn, book_id, &old.uid, &old.name, &old.vcard, source)?;
         conn.execute(
             "UPDATE cards SET uid=?2, etag=?3, vcard=?4, is_group=?5, name=?6, sort_given=?7, sort_family=?8, org=?9,
-             title=?10, emails=?11, phones=?12, labels=?13, starred=?14, has_photo=?15, search=?16, rev=?17, modified=?18
+             title=?10, emails=?11, phones=?12, labels=?13, starred=?14, has_photo=?15, search=?16, rev=?17, modified=?18,
+             extra=?19
              WHERE id=?1",
             params![
                 old.id, idx.uid, etag, &*stored, idx.is_group, idx.name, idx.sort_given, idx.sort_family, idx.org,
-                idx.title, idx.emails, idx.phones, idx.labels, idx.starred, idx.has_photo, idx.search, rev, t
+                idx.title, idx.emails, idx.phones, idx.labels, idx.starred, idx.has_photo, idx.search, rev, t, idx.extra
             ],
         )?;
         old.id
     } else {
         conn.execute(
             "INSERT INTO cards(book_id, href, uid, etag, vcard, is_group, name, sort_given, sort_family, org, title,
-             emails, phones, labels, starred, has_photo, search, rev, created, modified)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?19)",
+             emails, phones, labels, starred, has_photo, search, rev, created, modified, extra)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?19,?20)",
             params![
                 book_id, href, idx.uid, etag, &*stored, idx.is_group, idx.name, idx.sort_given, idx.sort_family,
-                idx.org, idx.title, idx.emails, idx.phones, idx.labels, idx.starred, idx.has_photo, idx.search, rev, t
+                idx.org, idx.title, idx.emails, idx.phones, idx.labels, idx.starred, idx.has_photo, idx.search, rev, t,
+                idx.extra
             ],
         )?;
         conn.last_insert_rowid()
@@ -1420,7 +1447,7 @@ mod tests {
         // Put it back the way version 1 left it.
         conn.execute_batch(
             "DROP TABLE mail_settings; DROP TABLE sub_events; DROP TABLE subscriptions; DROP TABLE event_history; DROP TABLE event_trash; DROP TABLE event_tombstones; DROP TABLE events; DROP TABLE calendars;
-             ALTER TABLE users DROP COLUMN me_uid; PRAGMA user_version = 1;",
+             ALTER TABLE users DROP COLUMN me_uid; ALTER TABLE cards DROP COLUMN extra; PRAGMA user_version = 1;",
         )
         .unwrap();
         migrate(&conn).unwrap();
@@ -1429,6 +1456,31 @@ mod tests {
         assert_eq!(card_count(&conn, book).unwrap(), 1, "contacts are untouched");
         // The account that existed before calendars did has one now.
         assert_eq!(crate::cal::calendars(&conn, user.id).unwrap().len(), 1);
+        migrate(&conn).unwrap();
+    }
+
+    #[test]
+    fn a_version_5_database_gains_list_columns_without_touching_cards() {
+        let (conn, book) = setup();
+        let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u1\r\nFN:Ada\r\nN:;Ada;;;\r\nNICKNAME:Countess\r\nBDAY:1815-12-10\r\nADR;TYPE=HOME:;;1 Main St;London;;;UK\r\nEND:VCARD\r\n";
+        put_card(&conn, book, "a.vcf", text, "test").unwrap();
+        put_card(&conn, book, "b.vcf", &card("u2", "Bob"), "test").unwrap();
+        let before = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
+        let rev: i64 = conn.query_row("SELECT rev FROM addressbooks WHERE id = ?1", [book], |r| r.get(0)).unwrap();
+        conn.execute_batch("ALTER TABLE cards DROP COLUMN extra; PRAGMA user_version = 5;").unwrap();
+        migrate(&conn).unwrap();
+        let after = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
+        assert_eq!((after.vcard.as_str(), after.etag.as_str()), (text, before.etag.as_str()), "card text and ETag unchanged");
+        let rev_after: i64 = conn.query_row("SELECT rev FROM addressbooks WHERE id = ?1", [book], |r| r.get(0)).unwrap();
+        assert_eq!(rev_after, rev, "no new revision, so phones see no change");
+        let list = summaries(&conn, book).unwrap();
+        let ada = list.iter().find(|c| c.name == "Ada").unwrap();
+        assert_eq!(ada.extra["nickname"], "Countess");
+        assert_eq!(ada.extra["birthday"], "1815-12-10");
+        assert_eq!(ada.extra["city"], "London");
+        assert_eq!(ada.extra["address"], "1 Main St, London, UK");
+        let bob = list.iter().find(|c| c.name == "Bob").unwrap();
+        assert_eq!(bob.extra, serde_json::json!({}), "nothing filled in, nothing listed");
         migrate(&conn).unwrap();
     }
 

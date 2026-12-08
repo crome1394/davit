@@ -115,7 +115,11 @@ Storing identical text is a no-op.
 
 The derived columns (`name`, `emails`, `search`, …) are recomputed from the
 text on every write by `contact::index`. They are a cache: the text is the
-truth.
+truth. `cards.extra` (schema 6) is a JSON object of the further fields the
+list can show as columns (nickname, birthday, address, city, website,
+notes, …), holding only those that are filled in; schema step 6 fills it
+from the stored text without changing any card, revision or ETag. Which
+columns the list shows is the `columns` UI setting.
 
 ## Sync
 

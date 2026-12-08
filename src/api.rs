@@ -1731,6 +1731,7 @@ mod tests {
             has_photo: false,
             search: String::new(),
             modified: 0,
+            extra: serde_json::Value::Null,
         }
     }
 

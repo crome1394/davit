@@ -290,6 +290,57 @@ await sleep(300);
   await sleep(200);
 }
 
+// ---- choosing the list's columns
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  const heads = () => p.$$eval(".row.cols .cell.col", (els) => els.filter((e) => getComputedStyle(e).display !== "none").map((e) => e.textContent));
+  check("the default columns", JSON.stringify(await heads()) === JSON.stringify(["Email", "Phone", "Job title and company", "Labels"]), JSON.stringify(await heads()));
+  await p.click('.row.cols .icon-btn[title="Choose columns"]');
+  await p.waitForSelector("dialog[open] .col-pick-row");
+  const toggle = (name: string) => p.evaluate((name) => {
+    const row = [...document.querySelectorAll(".col-pick-row")].find((r) => r.querySelector("label")!.textContent === name)!;
+    (row.querySelector("input") as HTMLInputElement).click();
+  }, name);
+  const up = (name: string) => p.evaluate((name) => {
+    const row = [...document.querySelectorAll(".col-pick-row")].find((r) => r.querySelector("label")!.textContent === name)!;
+    (row.querySelector(".col-up") as HTMLElement).click();
+  }, name);
+  await toggle("Phone");
+  await toggle("Birthday");
+  await toggle("City");
+  // Birthday starts below the chosen ones; move it to the top.
+  for (let i = 0; i < 12; i++) await up("Birthday");
+  await shot("columns-dialog");
+  await clickText("dialog[open] .btn", "Save");
+  await sleep(600);
+  check("chosen columns are shown in the chosen order", JSON.stringify(await heads()) === JSON.stringify(["Birthday", "Email", "Job title and company", "Labels", "City"]), JSON.stringify(await heads()));
+  const ada = await p.evaluate(() => {
+    const row = [...document.querySelectorAll(".row[data-id]")].find((r) => r.textContent!.includes("Ada Lovelace"))!;
+    return [row.querySelector(".col-birthday")!.textContent, row.querySelector(".col-city")!.textContent, !!row.querySelector(".col-phone")];
+  });
+  check("the new columns show the contact's birthday and city", ada[0] === "December 10, 1815" && ada[1] === "London" && ada[2] === false, JSON.stringify(ada));
+  await shot("columns");
+  await p.setViewport({ width: 1100, height: 700 });
+  await sleep(300);
+  check("a narrower window shows the first three", (await heads()).length === 3, JSON.stringify(await heads()));
+  await p.setViewport({ width: 1360, height: 700 });
+  await p.reload({ waitUntil: "load" });
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  check("the choice is kept with the account", (await heads())[0] === "Birthday");
+  // Back to the defaults for the tests that follow.
+  await p.click('.list-head .icon-btn[title="List options"]');
+  await sleep(200);
+  await clickText(".menu-item", "Choose columns");
+  await p.waitForSelector("dialog[open] .col-pick-row");
+  await clickText("dialog[open] .btn", "Reset");
+  await clickText("dialog[open] .btn", "Save");
+  await sleep(600);
+  check("reset brings back the default columns", JSON.stringify(await heads()) === JSON.stringify(["Email", "Phone", "Job title and company", "Labels"]), JSON.stringify(await heads()));
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);

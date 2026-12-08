@@ -787,6 +787,39 @@ pub struct Index {
     pub starred: bool,
     pub has_photo: bool,
     pub search: String,
+    /// More fields the list can show as columns, as a JSON object holding
+    /// only those that are filled in (see `list_extra`).
+    pub extra: String,
+}
+
+/// The fields beyond name, email, phone, job and labels that the contact
+/// list can show as columns: the first of each, trimmed to fit a column.
+fn list_extra(v: &View) -> String {
+    let first = |items: &[Item]| items.iter().map(|i| i.value.trim()).find(|s| !s.is_empty()).unwrap_or("").to_string();
+    let birthday = v.dates.iter().find(|d| d.r#type == "birthday").map_or("", |d| d.value.trim());
+    let address = v.addresses.first();
+    let part = |f: fn(&Address) -> &str| address.map_or("", |a| f(a).trim()).to_string();
+    let one_line = address.map_or(String::new(), |a| {
+        [&a.street, &a.ext, &a.city, &a.region, &a.postcode, &a.country].iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+    });
+    let notes: String = v.notes.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    let mut m = serde_json::Map::new();
+    for (k, val) in [
+        ("nickname", v.nickname.trim().to_string()),
+        ("department", v.department.trim().to_string()),
+        ("birthday", birthday.to_string()),
+        ("address", one_line),
+        ("city", part(|a| &a.city)),
+        ("country", part(|a| &a.country)),
+        ("website", first(&v.urls)),
+        ("related", first(&v.related)),
+        ("notes", notes),
+    ] {
+        if !val.is_empty() {
+            m.insert(k.into(), val.into());
+        }
+    }
+    serde_json::Value::Object(m).to_string()
 }
 
 pub fn index(card: &VCard) -> Index {
@@ -830,6 +863,7 @@ pub fn index(card: &VCard) -> Index {
         starred: v.starred,
         has_photo: v.has_photo,
         search,
+        extra: list_extra(&v),
         name,
     }
 }
