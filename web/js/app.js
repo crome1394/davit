@@ -1,7 +1,7 @@
 // Shared state and the actions several views use.
 
 import { get, post, put } from './api.js';
-import { h, add, menu, toast, showError, promptDialog, confirmDialog, download, icon, setClock } from './dom.js';
+import { h, add, menu, toast, showError, promptDialog, confirmDialog, dialog, button, download, icon, setClock } from './dom.js';
 
 export const state = {
   session: null,
@@ -173,8 +173,10 @@ export async function createLabel() {
   }
 }
 
-/** The label picker for a set of contacts: ticking applies at once. */
+/** The label picker for a set of contacts. For one contact, ticking
+ * applies at once; several get labelsDialog. */
 export function labelMenu(anchor, ids, done) {
+  if (ids.length > 1) { labelsDialog(ids, done); return; }
   const chosen = state.contacts.filter((c) => ids.includes(c.id));
   const has = (label) => chosen.every((c) => c.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
   const apply = async (body) => {
@@ -193,6 +195,76 @@ export function labelMenu(anchor, ids, done) {
     state.labels.length ? '-' : null,
     { label: 'Create label…', icon: 'plus', run: async () => { const l = await createLabel(); if (l) apply({ add: [l] }); } },
   ]);
+}
+
+/** Labels for several contacts at once. Each label shows whether all,
+ * some or none of them have it; clicking steps through those states
+ * (some only where it started), and Apply adds and removes in one go. */
+function labelsDialog(ids, done) {
+  const chosen = state.contacts.filter((c) => ids.includes(c.id));
+  const count = (l) => chosen.filter((c) => c.labels.some((x) => x.toLowerCase() === l.toLowerCase())).length;
+  const list = h('div', { class: 'label-pick' });
+  const rows = []; // { name, start, now }: 'all' | 'some' | 'none'
+  const addRow = (name, start, now = start) => {
+    const n = count(name);
+    const r = { name, start, now, show: null };
+    const box = h('input', { type: 'checkbox' });
+    const show = () => {
+      box.checked = r.now === 'all';
+      box.indeterminate = r.now === 'some';
+      note.textContent = r.now === 'some' ? `${n} of ${chosen.length}` : r.now === r.start ? '' : r.now === 'all' ? 'add to all' : 'remove from all';
+      line.classList.toggle('changed', r.now !== r.start);
+    };
+    const cycle = ['all', 'none', ...(start === 'some' ? ['some'] : [])];
+    box.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      r.now = cycle[(cycle.indexOf(r.now) + 1) % cycle.length];
+      // preventDefault on a checkbox click restores its old look after the
+      // handler, so the new state is drawn once that has happened.
+      setTimeout(show);
+    });
+    const note = h('span', { class: 'label-note' });
+    const line = h('label', { class: 'label-pick-row' }, box, icon('label'), h('span', { class: 'grow' }, name), note);
+    add(list, line);
+    r.show = show;
+    rows.push(r);
+    show();
+  };
+  for (const l of state.labels) {
+    const n = count(l);
+    addRow(l, n === chosen.length ? 'all' : n ? 'some' : 'none');
+  }
+  const field = h('input', { class: 'input', placeholder: 'New label', 'aria-label': 'New label' });
+  const addNew = (ev) => {
+    ev.preventDefault();
+    const v = field.value.trim();
+    if (!v) return;
+    const known = rows.find((r) => r.name.toLowerCase() === v.toLowerCase());
+    if (known) { known.now = 'all'; known.show(); } else addRow(v, 'none', 'all');
+    field.value = '';
+  };
+  dialog({
+    title: `Labels for ${chosen.length} contacts`,
+    body: [
+      h('p', { class: 'hint' }, 'A dash means some of them have the label. Click to give it to all of them, take it from all of them, or leave it as it was.'),
+      list,
+      h('form', { class: 'menu-form', onsubmit: addNew }, field, button('Add', null, { type: 'submit', kind: 'text' })),
+    ],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Apply', kind: 'primary',
+      run: async () => {
+        const addL = rows.filter((r) => r.now === 'all' && r.start !== 'all').map((r) => r.name);
+        const remove = rows.filter((r) => r.now === 'none' && r.start !== 'none').map((r) => r.name);
+        if (!addL.length && !remove.length) return true;
+        await post(`${bookPath()}/labels/apply`, { ids, add: addL, remove });
+        await loadContacts();
+        const parts = [addL.length ? `added ${addL.join(', ')}` : '', remove.length ? `removed ${remove.join(', ')}` : ''].filter(Boolean);
+        toast(`Labels ${parts.join('; ')} for ${chosen.length} contacts.`);
+        if (done) done();
+        return true;
+      },
+    }],
+  });
 }
 
 export function exportContacts(ids) {

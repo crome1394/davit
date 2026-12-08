@@ -46,6 +46,11 @@ editor, or the selection bar. Rename or delete a label from its ⋮ in the
 sidebar; deleting a label never deletes contacts. Labels sync to phones as
 groups.
 
+With several contacts selected, the label button opens a list of labels:
+a tick means all of them have it, a dash means some do. Click a label to
+give it to all of them, click again to take it from all of them (and once
+more to leave it as it was), type a new one to create it, then **Apply**.
+
 ## Merge and fix
 
 Lists contacts that look like one person entered twice: the same name, or

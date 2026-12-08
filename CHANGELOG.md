@@ -8,6 +8,9 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- Labels for several selected contacts open a list that shows which labels
+  all or some of them have, and can take a label away from all of them as
+  well as give it. Changes apply together with **Apply**.
 - A picture can be pasted into the contact editor (Ctrl+V) or dropped on
   the photo to set it. Text pasted into a field stays text.
 

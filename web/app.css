@@ -1015,3 +1015,11 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
   .topbar, .sidebar, .detail-head, #toasts, .chip.add, .icon-btn { display: none !important; }
   .main { border: 0; overflow: visible; }
 }
+
+/* Labels for several contacts */
+.label-pick { display: grid; max-height: 50vh; overflow: auto; margin: 8px 0; }
+.label-pick-row { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 8px; cursor: pointer; }
+.label-pick-row:hover { background: var(--hover); }
+.label-pick-row input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+.label-pick-row.changed { font-weight: 600; }
+.label-note { color: var(--muted); font-size: .85rem; }

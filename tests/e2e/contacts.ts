@@ -222,6 +222,74 @@ await sleep(300);
   check("pasting outside the editor is ignored", !(await paste("", false)));
 }
 
+// ---- labels for several contacts: remove as well as add
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  // Three contacts in a row of the full list, after the starred section.
+  const stars = await p.$$eval(".list .section", (els) => Number((els[0]?.textContent || "").match(/\((\d+)\)/)?.[1] || 0));
+  const start = stars;
+  await (await (await rows())[start].$(".pick"))!.click();
+  await p.keyboard.down("Shift");
+  await (await (await rows())[start + 5].$(".pick"))!.click();
+  await p.keyboard.up("Shift");
+  await sleep(200);
+  const picked = await p.$$eval(".row.selected", (els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.id))]);
+  const labelsOf = () => p.evaluate(async (ids) => {
+    const r = await fetch(`/api/books/${(await (await fetch("/api/session")).json()).books[0].id}/contacts`);
+    const all = (await r.json()).contacts as { id: number; labels: string[] }[];
+    all.sort((a, b) => a.id - b.id);
+    const sorted = (c: { labels: string[] }) => [...c.labels].sort();
+    return { picked: all.filter((c) => ids.includes(String(c.id))).map(sorted), others: all.filter((c) => !ids.includes(String(c.id))).map(sorted) };
+  }, picked);
+  const before = await labelsOf();
+  const partial = ["Work", "Friends", "Family"].find((l) => before.picked.some((x) => x.includes(l)) && !before.picked.every((x) => x.includes(l)))!;
+  check("the selection has a label only some of them carry", !!partial, JSON.stringify(before.picked));
+  await p.click('.selbar .icon-btn[title="Labels"]');
+  await p.waitForSelector("dialog[open] .label-pick-row");
+  const state = (name: string) => p.evaluate((name) => {
+    const row = [...document.querySelectorAll(".label-pick-row")].find((r) => r.textContent!.includes(name))!;
+    const b = row.querySelector("input") as HTMLInputElement;
+    return b.indeterminate ? "some" : b.checked ? "all" : "none";
+  }, name);
+  const clickLabel = async (name: string) => {
+    await p.evaluate((name) => {
+      const row = [...document.querySelectorAll(".label-pick-row")].find((r) => r.textContent!.includes(name))!;
+      (row.querySelector("input") as HTMLInputElement).click();
+    }, name);
+    await sleep(100);
+  };
+  check("a label some of them have shows a dash", (await state(partial)) === "some");
+  await clickLabel(partial);
+  check("one click gives it to all", (await state(partial)) === "all");
+  await clickLabel(partial);
+  check("a second click takes it from all", (await state(partial)) === "none");
+  await shot("labels-dialog");
+  await p.type("dialog[open] .menu-form input", "Batch");
+  await p.keyboard.press("Enter");
+  await sleep(200);
+  check("a new label is added to the list, ticked", (await state("Batch")) === "all");
+  await clickText("dialog[open] .btn", "Apply");
+  await sleep(800);
+  const after = await labelsOf();
+  check("the label is removed from every selected contact", after.picked.every((x) => !x.includes(partial)), JSON.stringify(after.picked));
+  check("the new label is on every selected contact", after.picked.every((x) => x.includes("Batch")), JSON.stringify(after.picked));
+  check("contacts that were not selected keep their labels", JSON.stringify(after.others) === JSON.stringify(before.others));
+  const rest = (x: string[], drop: string) => JSON.stringify(x.filter((l) => l !== drop).sort());
+  check("the other labels of the selected contacts are untouched", after.picked.every((x, i) => rest(x, "Batch") === rest(before.picked[i], partial)),
+    JSON.stringify([before.picked, after.picked]));
+  // Cancel changes nothing.
+  await p.click('.selbar .icon-btn[title="Labels"]');
+  await p.waitForSelector("dialog[open] .label-pick-row");
+  await clickLabel("Batch");
+  await clickText("dialog[open] .btn", "Cancel");
+  await sleep(400);
+  check("cancel leaves the labels as they were", JSON.stringify(await labelsOf()) === JSON.stringify(after));
+  await p.keyboard.press("Escape");
+  await sleep(200);
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);
