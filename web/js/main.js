@@ -21,7 +21,7 @@ const root = document.getElementById('app');
 let mainEl, sideEl, searchEl, accountEl;
 let route = { name: 'list' };
 let cursor = -1;        // keyboard position in the list
-let lastClicked = null; // for shift-click ranges
+let anchor = -1;        // row index a shift-click range starts from
 
 function applyTheme() {
   const t = localStorage.getItem('davit.theme') || 'system';
@@ -54,6 +54,7 @@ function frame() {
     autocomplete: 'off', spellcheck: false,
     oninput: () => {
       state.query = searchEl.value;
+      anchor = -1;
       if (route.name !== 'list') go('#/'); else renderMain();
     },
   });
@@ -202,21 +203,28 @@ let shown = []; // the rows on screen, in order
 
 function row(c, index) {
   const selected = state.selected.has(c.id);
+  // Shift-click gives every row between the last one clicked and this one
+  // the state this row is about to take. Rows are counted by position, as
+  // a starred contact is listed twice.
   const toggle = (ev) => {
     ev.stopPropagation();
     ev.preventDefault();
-    if (ev.shiftKey && lastClicked !== null) {
-      const a = shown.findIndex((x) => x.id === lastClicked);
-      const [lo, hi] = [Math.min(a, index), Math.max(a, index)];
-      if (a >= 0) for (let i = lo; i <= hi; i++) state.selected.add(shown[i].id);
-    } else if (selected) state.selected.delete(c.id);
-    else state.selected.add(c.id);
-    lastClicked = c.id;
+    const on = !selected;
+    if (ev.shiftKey && anchor >= 0 && anchor < shown.length) {
+      const [lo, hi] = [Math.min(anchor, index), Math.max(anchor, index)];
+      for (let i = lo; i <= hi; i++) {
+        if (on) state.selected.add(shown[i].id); else state.selected.delete(shown[i].id);
+      }
+    } else if (on) state.selected.add(c.id);
+    else state.selected.delete(c.id);
+    anchor = index;
+    cursor = index;
     renderMain({ keepScroll: true });
   };
   const job = [c.title, c.org].filter(Boolean).join(', ');
   const el = h('div', {
     class: 'row' + (selected ? ' selected' : ''), role: 'row', tabIndex: 0, 'data-id': c.id,
+    onmousedown: (ev) => { if (ev.shiftKey) ev.preventDefault(); },
     onclick: (ev) => { if (ev.ctrlKey || ev.metaKey || ev.shiftKey) toggle(ev); else go(`#/c/${c.id}`); },
     onkeydown: (ev) => { if (ev.key === 'Enter') go(`#/c/${c.id}`); },
   },
@@ -357,6 +365,7 @@ function renderList() {
 function renderMain({ keepScroll = false } = {}) {
   const scroll = mainEl.scrollTop;
   if (route.name !== 'list') return;
+  if (!state.selected.size) anchor = -1;
   clear(mainEl);
   mainEl.className = 'main list-view';
   add(mainEl, renderList());
@@ -381,6 +390,7 @@ async function onRoute() {
   }
   route = next;
   cursor = -1;
+  anchor = -1;
   closePopover();
   document.body.classList.remove('nav-open');
   document.body.classList.toggle('app-calendar', inCalendar());
@@ -419,6 +429,25 @@ function moveCursor(delta) {
   rows[cursor].scrollIntoView({ block: 'nearest' });
 }
 
+// x toggles the row with the keyboard cursor; shift+x gives the rows from
+// the last one toggled to this one its new state. `on` forces selecting.
+function selectAtCursor(range, on = null) {
+  const rows = [...mainEl.querySelectorAll('.row[data-id]')];
+  if (cursor < 0 || cursor >= rows.length) return;
+  const id = Number(rows[cursor].dataset.id);
+  const select = on ?? !state.selected.has(id);
+  const [lo, hi] = range && anchor >= 0 ? [Math.min(anchor, cursor), Math.max(anchor, cursor)] : [cursor, cursor];
+  for (let i = lo; i <= hi && i < shown.length; i++) {
+    if (select) state.selected.add(shown[i].id); else state.selected.delete(shown[i].id);
+  }
+  if (!range || anchor < 0) anchor = cursor;
+  const at = cursor;
+  renderMain({ keepScroll: true });
+  cursor = at;
+  if (state.selected.size && anchor < 0) anchor = at;
+  moveCursor(0);
+}
+
 function onKey(ev) {
   const t = ev.target;
   const typing = t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
@@ -439,7 +468,18 @@ function onKey(ev) {
     case '?': shortcutsDialog(); break;
     case 'j': if (route.name === 'list') moveCursor(1); break;
     case 'k': if (route.name === 'list') moveCursor(-1); break;
-    case 'x': if (focused) { if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id); const at = cursor; renderMain({ keepScroll: true }); cursor = at; moveCursor(0); } break;
+    case 'x': case 'X':
+      if (focused) { cursor = [...mainEl.querySelectorAll('.row[data-id]')].indexOf(focused); selectAtCursor(ev.shiftKey); }
+      break;
+    case 'J': case 'K': case 'ArrowDown': case 'ArrowUp':
+      // Shift with a move extends the selection to the next row.
+      if (route.name !== 'list' || !ev.shiftKey) break;
+      ev.preventDefault();
+      if (cursor < 0) { moveCursor(0); selectAtCursor(false, true); }
+      if (anchor < 0) anchor = cursor;
+      moveCursor(ev.key === 'J' || ev.key === 'ArrowDown' ? 1 : -1);
+      selectAtCursor(true, true);
+      break;
     case 's': if (id) { const c = state.contacts.find((x) => x.id === id); if (c) setStar([id], !c.starred); } break;
     case 'e': if (id) go(`#/c/${id}/edit`); break;
     case '#': if (state.selected.size) removeContacts([...state.selected]); else if (id) removeContacts([id], () => { if (route.name === 'detail') go('#/'); }); break;

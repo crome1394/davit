@@ -6,6 +6,15 @@ All notable changes to Davit. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Shift-click selects exactly the rows between the two clicks. Before, a
+  range started from a starred contact took in the wrong rows (starred
+  contacts are listed twice), and a shift-click could do nothing at all
+  after the selection was cleared. Shift-clicking a selected row now
+  deselects the range, and Shift+J/K or Shift+↓/↑ extends the selection
+  from the keyboard.
+
 ### Changed
 
 - The icon (browser tab, header, sign-in page and notifications) is deep violet

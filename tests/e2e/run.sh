@@ -3,7 +3,7 @@
 # temporary data folder (never real contacts), loads the made-up people in
 # demo.vcf, runs the scripts, stops the server.
 #
-#   tests/e2e/run.sh               # flows.ts and calendar.ts
+#   tests/e2e/run.sh               # flows.ts, contacts.ts and calendar.ts
 #   tests/e2e/run.sh screenshots   # rewrite docs/screenshots/ instead
 #
 # Needs deno and Chrome (CHROME=/path/to/chrome if it isn't
@@ -43,7 +43,7 @@ BOOK="$(curl -sf -b "$DIR/jar" "$URL/api/session" | grep -o '"id":[0-9]*' | head
 curl -sf -b "$DIR/jar" -H 'X-Davit: 1' --data-binary @tests/e2e/demo.vcf "$URL/api/books/$BOOK/import" >/dev/null
 
 STATUS=0
-if [[ $# -eq 0 ]]; then set -- flows calendar; fi
+if [[ $# -eq 0 ]]; then set -- flows contacts calendar; fi
 for script in "$@"; do
   echo "== $script"
   deno run -A "tests/e2e/$script.ts" "$DIR" || STATUS=1

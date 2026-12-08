@@ -7,7 +7,11 @@ open it. The search box filters as you type: names, companies, emails,
 phone numbers (with or without spaces), addresses, notes and labels.
 
 Hover a row for quick actions (star, edit, more). Click a contact's picture
-to select it; shift-click selects a range. With contacts selected, the bar
+(or Ctrl-click the row) to select it. Shift-click another row to give every
+row in between the same state: it selects the range, or deselects it if
+that row was already selected. With the keyboard, **x** selects the row
+under the cursor and **Shift+J/K** or **Shift+↓/↑** extends the selection.
+With contacts selected, the bar
 at the top applies labels, merges, stars, exports, moves or deletes them
 all.
 
