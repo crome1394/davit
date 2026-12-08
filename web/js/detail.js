@@ -2,7 +2,7 @@
 
 import { get, post } from './api.js';
 import { h, add, clear, icon, iconButton, button, menu, showError, avatar, when, prettyDate, capital, dialog, download, toast, copyText } from './dom.js';
-import { state, go, back, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState, setMe } from './app.js';
+import { state, go, back, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState, setMe, setting, saveSettings } from './app.js';
 
 export function typeLabel(item) {
   if (item.type === 'custom') return item.label;
@@ -10,12 +10,6 @@ export function typeLabel(item) {
 }
 
 const CHAT = { xmpp: 'XMPP', matrix: 'Matrix', sip: 'SIP', skype: 'Skype', telegram: 'Telegram', whatsapp: 'WhatsApp', signal: 'Signal', irc: 'IRC', 'x-other': '' };
-
-function line(iconName, content, note, copy) {
-  return h('div', { class: 'detail-line' }, iconName ? icon(iconName) : h('span', { class: 'icon' }),
-    h('div', { class: 'detail-text' }, content, note ? h('span', { class: 'detail-note' }, ` · ${note}`) : null),
-    copy ? iconButton('copy', 'Copy', () => copyText(copy), 'hover-only') : null);
-}
 
 /** Only web addresses become links; anything else stays plain text. */
 function webLink(value) {
@@ -26,6 +20,69 @@ function webLink(value) {
 function address(a) {
   const lines = [a.street, a.ext, a.pobox, [a.city, a.region, a.postcode].filter(Boolean).join(', '), a.country].filter(Boolean);
   return lines.flatMap((l, i) => (i ? [h('br', {}), l] : [l]));
+}
+
+const addressText = (a) => [a.street, a.city, a.region, a.postcode, a.country].filter(Boolean).join(', ');
+
+// Every field the editor knows, in sections, so the page shows what is
+// missing as well as what is there. `list` fields hold several entries.
+const SECTIONS = [
+  { title: 'Contact details', fields: [
+    { key: 'emails', label: 'Email', icon: 'mail', list: true, show: (e) => h('a', { href: `mailto:${e.value}` }, e.value), copy: (e) => e.value },
+    { key: 'phones', label: 'Phone', icon: 'phone', list: true, show: (p) => h('a', { href: `tel:${p.value.replace(/[^\d+*#,;]/g, '')}` }, p.value), copy: (p) => p.value },
+    { key: 'addresses', label: 'Address', icon: 'pin', list: true, show: (a) => h('span', {}, address(a)), copy: addressText },
+    { key: 'urls', label: 'Website', icon: 'link', list: true, show: (u) => webLink(u.value), copy: (u) => u.value },
+    { key: 'ims', label: 'Chat', icon: 'chat', list: true, show: (m) => m.value, note: (m) => CHAT[m.type] ?? capital(m.type), copy: (m) => m.value },
+  ] },
+  { title: 'Name', fields: [
+    { key: 'fullName', label: 'Display name', icon: 'user' },
+    { key: 'prefix', label: 'Prefix' },
+    { key: 'given', label: 'First name' },
+    { key: 'middle', label: 'Middle name' },
+    { key: 'family', label: 'Last name' },
+    { key: 'suffix', label: 'Suffix' },
+    { key: 'nickname', label: 'Nickname' },
+    { key: 'phoneticGiven', label: 'Phonetic first name' },
+    { key: 'phoneticFamily', label: 'Phonetic last name' },
+  ] },
+  { title: 'Work', fields: [
+    { key: 'company', label: 'Company', icon: 'building' },
+    { key: 'department', label: 'Department' },
+    { key: 'title', label: 'Job title' },
+  ] },
+  { title: 'Personal', fields: [
+    { key: 'dates', label: 'Birthday and dates', icon: 'calendar', list: true, show: (d) => prettyDate(d.value) },
+    { key: 'related', label: 'Related people', icon: 'heart', list: true, show: (r) => r.value },
+  ] },
+  { title: 'More', fields: [
+    { key: 'custom', label: 'Custom fields', icon: 'tool', list: true, show: (f) => f.value, note: (f) => f.label },
+    { key: 'notes', label: 'Notes', icon: 'note', show: (n) => h('span', { class: 'notes' }, n) },
+  ] },
+];
+
+/** One row of the page: field name, value (or a dash), copy button. */
+function fieldRow(f, label, value, note, copy) {
+  const empty = value === null;
+  return h('div', { class: 'frow' + (empty ? ' blank' : ''), 'data-field': f.key },
+    h('div', { class: 'field-label' }, label ? [f.icon ? icon(f.icon) : h('span', { class: 'icon' }), h('span', {}, label)] : null),
+    h('div', { class: 'field-value' }, empty ? h('span', { class: 'dash' }, '—') : value, note ? h('span', { class: 'detail-note' }, ` · ${note}`) : null),
+    h('div', { class: 'field-acts' }, copy ? iconButton('copy', 'Copy', () => copyText(copy), 'hover-only') : null));
+}
+
+function sectionCard(sec, c, showEmpty) {
+  const rows = [];
+  for (const f of sec.fields) {
+    if (f.list) {
+      const items = c[f.key];
+      items.forEach((item, i) => rows.push(fieldRow(f, i ? '' : f.label, f.show(item), f.note ? f.note(item) : typeLabel(item), f.copy && f.copy(item))));
+      if (!items.length && showEmpty) rows.push(fieldRow(f, f.label, null));
+    } else {
+      const v = (c[f.key] || '').trim();
+      if (v) rows.push(fieldRow(f, f.label, f.show ? f.show(c[f.key]) : c[f.key]));
+      else if (showEmpty) rows.push(fieldRow(f, f.label, null));
+    }
+  }
+  return rows.length ? h('section', { class: 'card fields' }, h('h2', {}, sec.title), rows) : null;
 }
 
 export async function showDetail(main, id) {
@@ -45,10 +102,13 @@ export async function showDetail(main, id) {
   const reload = () => showDetail(main, id);
   const isMe = state.session.user.me && state.session.user.me.id === id;
   const job = [c.title, c.department, c.company].filter(Boolean).join(' · ');
+  const showEmpty = setting('detailEmpty', 'show') === 'show';
 
   const more = (ev) => {
     const b = ev.currentTarget;
     menu(b, [
+      { label: showEmpty ? 'Hide empty fields' : 'Show empty fields', icon: 'eye', run: async () => { await saveSettings({ detailEmpty: showEmpty ? 'hide' : 'show' }); reload(); } },
+      '-',
       { label: 'Export', icon: 'download', run: () => download(`/api/contacts/${id}/vcard`) },
       { label: 'Show QR code', icon: 'qr', run: () => qrDialog(id, name) },
       { label: 'History', icon: 'clock', run: () => historyDialog(id, reload) },
@@ -78,22 +138,8 @@ export async function showDetail(main, id) {
         c.labels.map((l) => h('a', { class: 'chip', href: `#/label/${encodeURIComponent(l)}` }, l)),
         h('button', { class: 'chip add', type: 'button', onclick: (ev) => labelMenu(ev.currentTarget, [id], reload) }, icon('label'), c.labels.length ? 'Edit labels' : 'Add label'))));
 
-  const card = h('section', { class: 'card' }, h('h2', {}, 'Contact details'));
-  const lines = [];
-  c.emails.forEach((e, i) => lines.push(line(i ? null : 'mail', h('a', { href: `mailto:${e.value}` }, e.value), typeLabel(e), e.value)));
-  c.phones.forEach((p, i) => lines.push(line(i ? null : 'phone', h('a', { href: `tel:${p.value.replace(/[^\d+*#,;]/g, '')}` }, p.value), typeLabel(p), p.value)));
-  c.addresses.forEach((a, i) => {
-    const text = [a.street, a.city, a.region, a.postcode, a.country].filter(Boolean).join(', ');
-    lines.push(line(i ? null : 'pin', h('span', {}, address(a)), typeLabel(a), text));
-  });
-  c.dates.forEach((d, i) => lines.push(line(i ? null : 'calendar', prettyDate(d.value), typeLabel(d))));
-  c.urls.forEach((u, i) => lines.push(line(i ? null : 'link', webLink(u.value), typeLabel(u), u.value)));
-  c.ims.forEach((m, i) => lines.push(line(i ? null : 'chat', m.value, CHAT[m.type] ?? capital(m.type), m.value)));
-  c.related.forEach((r, i) => lines.push(line(i ? null : 'heart', r.value, typeLabel(r))));
-  c.custom.forEach((f, i) => lines.push(line(i ? null : 'tool', f.value, f.label)));
-  if (c.notes) lines.push(line('note', h('span', { class: 'notes' }, c.notes)));
-  if (!lines.length) lines.push(h('p', { class: 'hint' }, 'No details yet. Choose Edit to add some.'));
-  add(card, lines);
+  const cards = SECTIONS.map((sec) => sectionCard(sec, c, showEmpty));
+  if (!cards.some(Boolean)) cards.push(h('section', { class: 'card' }, h('p', { class: 'hint' }, 'No details yet. Choose Edit to add some, or show empty fields from the ⋮ menu.')));
 
   const foot = h('p', { class: 'detail-foot' }, `Last changed ${when(data.modified)}`);
   if (c.other.length) {
@@ -109,7 +155,7 @@ export async function showDetail(main, id) {
   }
 
   main.className = 'main page';
-  add(clear(main), head, hero, card, foot);
+  add(clear(main), head, hero, cards, foot);
 }
 
 function qrDialog(id, name) {

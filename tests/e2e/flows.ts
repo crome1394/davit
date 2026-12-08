@@ -86,7 +86,7 @@ await p.waitForSelector(".hero");
 await sleep(600);
 check("name is shown as text, not markup", (await text(".hero h1")) === "Zed O'Test <b>");
 check("photo is cropped square and shown", await p.$eval(".hero .avatar img", (i) => (i as HTMLImageElement).naturalWidth === 600));
-const details = await text(".card");
+const details = await p.$$eval(".card", (els) => els.map((e) => e.textContent).join(" "));
 check("birthday without a year", details.includes("February 29") && !details.includes("1604"), details);
 check("custom phone label", details.includes("Boat"), details);
 check("notes keep their lines", (await text(".notes")) === "Line 1\nLine 2");

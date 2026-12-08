@@ -1050,3 +1050,21 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
   .columns > .row { grid-template-columns: minmax(0, 1fr) 84px; }
   .columns .cell.col { display: none !important; }
 }
+
+/* The contact page: every field, in sections */
+.frow { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) auto; align-items: start; gap: 12px; min-height: 36px; padding: 6px; border-radius: 8px; }
+.frow:hover { background: var(--hover); }
+.field-label { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .9rem; padding-top: 1px; }
+.field-label .icon { flex: none; }
+.field-value { min-width: 0; overflow-wrap: anywhere; }
+.frow.blank .dash { color: var(--muted); opacity: .6; }
+.field-acts { display: flex; gap: 2px; }
+.field-acts .icon-btn { width: 30px; height: 30px; margin: -4px 0; }
+.frow .hover-only { visibility: hidden; }
+.frow:hover .hover-only, .frow:focus-within .hover-only { visibility: visible; }
+.field-value .notes { display: inline; margin: 0; padding: 0; color: inherit; font-size: inherit; white-space: pre-wrap; }
+@media (max-width: 760px) {
+  .frow { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
+  .frow .field-label { grid-column: 1 / -1; font-size: .8rem; }
+  .frow .field-label:empty { display: none; }
+}

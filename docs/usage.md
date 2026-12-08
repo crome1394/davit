@@ -26,6 +26,14 @@ first three, then the first two. The strip of
 letters down the right edge jumps to that letter; **#** is for names that
 start with a digit or symbol.
 
+## A contact's page
+
+Clicking a contact opens its page: every field Davit can edit, grouped as
+contact details, name, work, personal and more, with a dash for the ones
+that are empty, so it is plain what is missing. **Hide empty fields** in
+the ⋮ menu shows only what is filled in (the choice is kept with your
+account).
+
 ## Editing
 
 **Create contact** or **Edit** opens the editor. Add as many phones,

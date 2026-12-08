@@ -8,6 +8,9 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- A contact's page lists every field, empty ones too (shown with a dash),
+  in sections: contact details, name, work, personal and more. The ⋮ menu
+  can hide the empty ones.
 - The contact list's columns can be chosen and reordered (**Choose
   columns…**): besides email, phone, job and labels there are company, job
   title, department, nickname, birthday, address, city, country, website,

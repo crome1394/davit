@@ -342,6 +342,34 @@ await sleep(300);
   check("reset brings back the default columns", JSON.stringify(await heads()) === JSON.stringify(["Email", "Phone", "Job title and company", "Labels"]), JSON.stringify(await heads()));
 }
 
+// ---- the contact page lists every field, filled in or not
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await clickText(".row[data-id] .name-text", "Ada Lovelace");
+  await p.waitForSelector(".hero");
+  await sleep(300);
+  const labels = () => p.$$eval(".field-label", (els) => els.map((e) => e.textContent).filter(Boolean));
+  const empties = () => p.$$eval(".frow.blank .field-label", (els) => els.map((e) => e.textContent));
+  const all = await labels();
+  const expected = ["Email", "Phone", "Address", "Website", "Chat", "Display name", "Prefix", "First name", "Middle name", "Last name", "Suffix",
+    "Nickname", "Phonetic first name", "Phonetic last name", "Company", "Department", "Job title", "Birthday and dates", "Related people", "Custom fields", "Notes"];
+  check("every field is listed", expected.every((l) => all.includes(l)), JSON.stringify(all));
+  check("empty fields show a dash", (await empties()).includes("Middle name") && (await p.$eval('.frow.blank[data-field="middle"] .field-value', (e) => e.textContent)) === "—");
+  check("filled fields show their value", (await p.$eval('.frow[data-field="given"] .field-value', (e) => e.textContent)) === "Ada");
+  await shot("contact-all-fields");
+  await p.click('.detail-head .icon-btn[title="More"]');
+  await sleep(200);
+  await clickText(".menu-item", "Hide empty fields");
+  await sleep(600);
+  check("empty fields can be hidden", (await empties()).length === 0 && (await labels()).includes("First name"));
+  await p.click('.detail-head .icon-btn[title="More"]');
+  await sleep(200);
+  await clickText(".menu-item", "Show empty fields");
+  await sleep(600);
+  check("and shown again", (await empties()).includes("Middle name"));
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);
