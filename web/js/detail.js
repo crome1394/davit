@@ -25,13 +25,26 @@ function address(a) {
 
 const addressText = (a) => [a.street, a.city, a.region, a.postcode, a.country].filter(Boolean).join(', ');
 
+// Opens the address in Google Maps, in a new tab. Nothing is sent to
+// Google until the button is clicked. Its clicks are its own, not the
+// row's (which would delay the link or start editing).
+function mapButton(a) {
+  const q = addressText(a) || a.pobox;
+  if (!q) return null;
+  const own = (ev) => ev.stopPropagation();
+  return h('a', {
+    class: 'icon-btn map-link', href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`,
+    target: '_blank', rel: 'noopener noreferrer', title: 'Open in Google Maps', 'aria-label': 'Open in Google Maps', onclick: own, ondblclick: own,
+  }, icon('map'));
+}
+
 // Every field the editor knows, in sections, so the page shows what is
 // missing as well as what is there. `list` fields hold several entries.
 const SECTIONS = [
   { title: 'Contact details', fields: [
     { key: 'emails', label: 'Email', icon: 'mail', list: true, show: (e) => h('a', { href: `mailto:${e.value}` }, e.value), copy: (e) => e.value },
     { key: 'phones', label: 'Phone', icon: 'phone', list: true, show: (p) => h('a', { href: `tel:${p.value.replace(/[^\d+*#,;]/g, '')}` }, p.value), copy: (p) => p.value },
-    { key: 'addresses', label: 'Address', icon: 'pin', list: true, show: (a) => h('span', {}, address(a)), copy: addressText },
+    { key: 'addresses', label: 'Address', icon: 'pin', list: true, show: (a) => h('span', {}, address(a)), after: mapButton, copy: addressText },
     { key: 'urls', label: 'Website', icon: 'link', list: true, show: (u) => webLink(u.value), copy: (u) => u.value },
     { key: 'ims', label: 'Chat', icon: 'chat', list: true, show: (m) => m.value, note: (m) => CHAT[m.type] ?? capital(m.type), copy: (m) => m.value },
   ] },
@@ -104,9 +117,9 @@ const isEmptyItem = (key, item) => (key === 'addresses'
   : !(item.value || '').trim());
 
 /** One row of the page: field name, value (or a dash), its buttons. */
-function fieldRow(f, label, value, note, { copy = null, edit = null, more = null } = {}) {
+function fieldRow(f, label, value, note, { copy = null, edit = null, more = null, after = null } = {}) {
   const empty = value === null;
-  const shown = h('div', { class: 'field-value' }, empty ? h('span', { class: 'dash' }, '—') : value, note ? h('span', { class: 'detail-note' }, ` · ${note}`) : null);
+  const shown = h('div', { class: 'field-value' }, empty ? h('span', { class: 'dash' }, '—') : value, note ? h('span', { class: 'detail-note' }, ` · ${note}`) : null, after);
   if (edit) {
     // A link still opens on a single click, a moment later, so that a
     // double-click can edit it instead.
@@ -148,6 +161,7 @@ function sectionCard(sec, c, showEmpty, startEdit) {
       const items = c[f.key];
       items.forEach((item, i) => rows.push(fieldRow(f, i ? '' : f.label, f.show(item), f.note ? f.note(item) : typeLabel(item), {
         copy: f.copy && f.copy(item),
+        after: f.after ? f.after(item) : null,
         edit: (row) => startEdit(row, f, i),
         more: i === items.length - 1 ? (row) => startEdit(row, f, null, true) : null,
       })));

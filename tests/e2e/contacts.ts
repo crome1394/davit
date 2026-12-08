@@ -743,6 +743,30 @@ await sleep(300);
   await sleep(300);
 }
 
+// ---- an address opens in Google Maps
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await clickText(".row[data-id] .name-text", "Ada Lovelace");
+  await p.waitForSelector('.frow[data-field="addresses"]');
+  const link = await p.$eval('.frow[data-field="addresses"] a.map-link', (a) => [(a as HTMLAnchorElement).href, (a as HTMLAnchorElement).target, (a as HTMLAnchorElement).rel, getComputedStyle(a).visibility]);
+  const url = new URL(link[0]);
+  check("the address has a Google Maps button", url.origin + url.pathname === "https://www.google.com/maps/search/" && url.searchParams.get("api") === "1" &&
+    url.searchParams.get("query") === "12 St James's Square, London, SW1Y 4JH, United Kingdom", link[0]);
+  check("it opens in a new tab without telling Google where from", link[1] === "_blank" && link[2].includes("noopener") && link[2].includes("noreferrer"));
+  check("it is always visible, not only on hover", link[3] === "visible");
+  check("an empty address has no map button", !(await p.$('.frow.blank[data-field="addresses"] a.map-link')));
+  // Its double-click does not open the address for editing.
+  await p.evaluate(() => { window.open = (() => null) as any; });
+  await p.$eval('.frow[data-field="addresses"] a.map-link', (a) => {
+    a.addEventListener("click", (e) => e.preventDefault()); // stay on the page
+    a.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
+  await sleep(300);
+  check("double-clicking the map button does not start editing", !(await p.$(".frow.editing")));
+  await shot("map-button");
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);

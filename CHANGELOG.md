@@ -8,6 +8,8 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- A map button after each address on a contact's page opens it in Google
+  Maps in a new tab.
 - **Keep filters next time** (in the Labels menu, or the pin beside the
   filters) saves the list's filters with the account, so they are still
   set when Davit is opened again.

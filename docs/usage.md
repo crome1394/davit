@@ -49,7 +49,8 @@ Clicking a contact opens its page: every field Davit can edit, grouped as
 contact details, name, work, personal and more, with a dash for the ones
 that are empty, so it is plain what is missing. **Hide empty fields** in
 the ⋮ menu shows only what is filled in (the choice is kept with your
-account).
+account). The map button after an address opens it in Google Maps in a
+new tab; the address is sent to Google only when you click it.
 
 Double-click a value (or click its pencil) to change it right there: the
 field turns into the editor's inputs. **Enter** or clicking elsewhere
