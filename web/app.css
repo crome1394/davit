@@ -1087,3 +1087,22 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .stepper { display: flex; align-items: center; gap: 2px; margin-left: 8px; }
 .step-count { color: var(--muted); font-size: .85rem; min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
 .stepper .icon-btn:disabled { opacity: .35; cursor: default; }
+
+/* Filters above the contact list */
+.filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 8px 8px; }
+.filter-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px 0 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: .88rem; cursor: pointer; max-width: 320px;
+}
+.filter-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-btn:hover { background: var(--hover); }
+.filter-btn.active { background: var(--accent-soft); border-color: transparent; color: var(--accent); font-weight: 600; }
+.filter-btn .icon.small { width: 16px; height: 16px; }
+.filter-menu { min-width: 240px; max-height: 60vh; overflow: auto; padding-bottom: 4px; }
+.filter-modes { display: grid; gap: 2px; padding: 0 12px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.filter-mode { display: flex; align-items: center; gap: 8px; font-size: .88rem; cursor: pointer; }
+.filter-check { display: flex; align-items: center; gap: 10px; padding: 7px 12px; cursor: pointer; }
+.filter-check:hover { background: var(--hover); }
+.filter-check input, .filter-mode input { margin: 0; accent-color: var(--accent); }
+.filter-check .icon { color: var(--muted); }
+.filter-foot { display: flex; justify-content: flex-end; padding: 4px 8px 0; border-top: 1px solid var(--line); margin-top: 4px; }

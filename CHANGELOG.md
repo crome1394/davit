@@ -8,6 +8,8 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- Filter the contact list by label (any or all of several, or contacts
+  without a label) with the **Labels** button above the list.
 - Previous and next arrows on a contact's page go through the contacts in
   the order the list showed them (also J/K or ←/→). Back returns to the
   list at the last contact seen.

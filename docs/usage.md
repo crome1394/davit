@@ -15,6 +15,11 @@ With contacts selected, the bar
 at the top applies labels, merges, stars, exports, moves or deletes them
 all.
 
+The **Labels** button above the list filters it by label: tick one or
+more, and choose whether a contact needs any of them or all of them;
+**No label** finds contacts without one. Filters stay while you open
+contacts and come back, until you clear them or close the tab.
+
 The list's ⋮ menu chooses sorting by first or last name. **Choose
 columns…** (also the button at the right end of the column headings)
 picks what the list shows beside each name and in what order: email,

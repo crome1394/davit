@@ -540,6 +540,61 @@ await sleep(300);
   await p.setViewport({ width: 1360, height: 700 });
 }
 
+// ---- filter the list by label
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  const all = await p.evaluate(async () => {
+    const book = (await (await fetch("/api/session")).json()).books[0].id;
+    return (await (await fetch(`/api/books/${book}/contacts`)).json()).contacts as { id: number; name: string; labels: string[] }[];
+  });
+  const listed = () => p.$$eval(".list > .row[data-id]", (els) => [...new Set(els.map((e) => Number((e as HTMLElement).dataset.id)))].sort((a, b) => a - b));
+  const want = (pred: (l: string[]) => boolean) => all.filter((c) => pred(c.labels)).map((c) => c.id).sort((a, b) => a - b);
+  const tick = async (name: string) => {
+    await p.evaluate((name) => {
+      const row = [...document.querySelectorAll(".filter-check")].find((r) => r.textContent!.trim() === name)!;
+      (row.querySelector("input") as HTMLInputElement).click();
+    }, name);
+    await sleep(250);
+  };
+  check("the list has a labels filter button with the label symbol", !!(await p.$('.filterbar .filter-btn[title="Filter by label"] svg.icon')));
+  await p.click('.filter-btn[title="Filter by label"]');
+  await p.waitForSelector(".filter-menu");
+  await tick("Family");
+  check("one label shows only its contacts", JSON.stringify(await listed()) === JSON.stringify(want((l) => l.includes("Family"))), JSON.stringify(await listed()));
+  check("the menu stays open while ticking", !!(await p.$(".filter-menu")));
+  await tick("Friends");
+  check("two labels show contacts with either", JSON.stringify(await listed()) === JSON.stringify(want((l) => l.includes("Family") || l.includes("Friends"))));
+  await p.evaluate(() => (document.querySelectorAll(".filter-mode input")[1] as HTMLInputElement).click());
+  await sleep(250);
+  check("'all of them' shows contacts with both", JSON.stringify(await listed()) === JSON.stringify(want((l) => l.includes("Family") && l.includes("Friends"))));
+  check("a filtered list has no separate starred section", !(await p.$(".list .section")));
+  await shot("label-filter");
+  await p.keyboard.press("Escape");
+  await sleep(200);
+  check("the button names the chosen labels", (await text(".filter-btn.active")).includes("Family + Friends"), await text(".filter-btn"));
+  check("the count says how many of how many", /\(\d+ of \d+\)/.test(await text(".list-head h1")), await text(".list-head h1"));
+  // The filter survives opening a contact and coming back.
+  const first = (await listed())[0];
+  await (await p.$(".list > .row[data-id] .name-text"))!.click();
+  await p.waitForSelector(".hero");
+  await p.click('.detail-head .icon-btn[title="Back"]');
+  await p.waitForSelector(".filterbar");
+  await sleep(300);
+  check("the filter is kept after opening a contact", (await listed())[0] === first && !!(await p.$(".filter-btn.active")));
+  // Contacts without labels.
+  await p.click('.filter-btn[title="Filter by label"]');
+  await p.waitForSelector(".filter-menu");
+  await clickText(".filter-foot .btn", "Clear");
+  await tick("No label");
+  check("'No label' shows contacts without any", JSON.stringify(await listed()) === JSON.stringify(want((l) => l.length === 0)), JSON.stringify(await listed()));
+  await p.keyboard.press("Escape");
+  await clickText(".filterbar .btn", "Clear filters");
+  await sleep(300);
+  check("clear filters shows everyone again", (await listed()).length === all.length && !(await p.$(".filter-btn.active")));
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);

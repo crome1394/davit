@@ -17,6 +17,7 @@ import { showSettings, appOfTab } from './settings.js';
 import { showCalendar, parseCalendarRoute, renderCalendarSide, calendarKey, refreshCalendar, closePopover, calendarHome } from './calendar.js';
 import { showEventEditor, calEditorIsDirty } from './calendit.js';
 import { startNotifier } from './notify.js';
+import { filterBar, applyFilters, filtering, clearFilters } from './filters.js';
 
 const root = document.getElementById('app');
 let mainEl, sideEl, searchEl, accountEl;
@@ -183,6 +184,14 @@ async function deleteLabel(label) {
 
 // ----------------------------------------------------------------- list
 
+// How many the page would list without the filters bar.
+function unfiltered() {
+  let list = state.contacts;
+  if (route.label) list = list.filter((c) => c.labels.some((x) => x.toLowerCase() === route.label.toLowerCase()));
+  if (route.starred) list = list.filter((c) => c.starred);
+  return list.length;
+}
+
 function visibleContacts() {
   let list = state.contacts;
   if (route.label) {
@@ -190,6 +199,7 @@ function visibleContacts() {
     list = list.filter((c) => c.labels.some((x) => x.toLowerCase() === l));
   }
   if (route.starred) list = list.filter((c) => c.starred);
+  list = applyFilters(list);
   const words = state.query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length) {
     list = list.filter((c) => {
@@ -406,10 +416,11 @@ function renderList() {
   const list = visibleContacts();
   const title = route.label ? route.label : route.starred ? 'Starred' : 'Contacts';
   document.title = `${title} · Davit`;
+  const bar = state.loaded && (state.contacts.length || filtering()) ? filterBar(() => { anchor = -1; renderMain({ keepScroll: true }); }) : null;
   const head = state.selected.size
     ? selectionBar(list)
     : h('div', { class: 'list-head' },
-      h('h1', {}, title, h('span', { class: 'count' }, state.loaded ? ` (${list.length})` : '')),
+      h('h1', {}, title, h('span', { class: 'count' }, state.loaded ? (filtering() ? ` (${list.length} of ${unfiltered()})` : ` (${list.length})`) : '')),
       h('span', { class: 'grow' }),
       iconButton('more', 'List options', (ev) => menu(ev.currentTarget, [
         { node: h('div', { class: 'menu-title' }, 'Sort by') },
@@ -417,7 +428,7 @@ function renderList() {
         { label: 'Last name', checked: setting('sort', 'given') === 'family', run: () => saveSettings({ sort: 'family' }) },
         '-',
         { label: 'Choose columns…', icon: 'settings', run: columnsDialog },
-        { label: 'Export these contacts', icon: 'download', run: () => exportContacts(route.label || route.starred || state.query ? list.map((c) => c.id) : null) },
+        { label: 'Export these contacts', icon: 'download', run: () => exportContacts(route.label || route.starred || state.query || filtering() ? list.map((c) => c.id) : null) },
         { label: 'Refresh', icon: 'sync', run: () => loadContacts() },
       ])));
   const body = h('div', { class: 'list', role: 'table', 'aria-label': title });
@@ -425,7 +436,9 @@ function renderList() {
   if (!state.loaded) {
     add(body, h('p', { class: 'loading' }, 'Loading…'));
   } else if (!list.length) {
-    if (state.query) add(body, emptyState('search', 'No matches', `Nothing matches "${state.query}".`));
+    if (filtering()) add(body, emptyState('filter', 'No contacts match these filters', 'Change or clear the filters to see more.',
+      button('Clear filters', () => { clearFilters(); renderMain(); }, { kind: 'primary' })));
+    else if (state.query) add(body, emptyState('search', 'No matches', `Nothing matches "${state.query}".`));
     else if (route.label) add(body, emptyState('label', 'No contacts with this label', 'Select contacts in the list and use the label button to add them.'));
     else if (route.starred) add(body, emptyState('star', 'No starred contacts', 'Star the people you reach for most; they are listed first.'));
     else add(body, emptyState('users', 'No contacts yet', 'Create your first contact, import a vCard file, or connect a phone and let it sync.',
@@ -440,7 +453,7 @@ function renderList() {
       cols.map((k, pos) => h('div', { class: `cell col col-${k}${pos >= 3 ? ' late' : ''}${pos >= 2 ? ' later' : ''}` }, COLUMNS[k].label)),
       h('div', { class: 'cell acts' }, iconButton('settings', 'Choose columns', columnsDialog, 'col-choose'))));
     // Starred contacts lead the full list, as a section of their own.
-    const split = !state.query && !route.label && !route.starred;
+    const split = !state.query && !route.label && !route.starred && !filtering();
     const stars = split ? list.filter((c) => c.starred) : [];
     shown = split ? [...stars, ...list] : list;
     // The contact page's previous and next follow this order, each once.
@@ -468,8 +481,7 @@ function renderList() {
     }
     if (list.length > 12) jump = jumpStrip(firstRow);
   }
-  return [head, jump, body];
-  return [head, body];
+  return [head, bar, jump, body];
 }
 
 // --------------------------------------------------------------- routing
