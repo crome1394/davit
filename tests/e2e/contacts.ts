@@ -695,6 +695,54 @@ await sleep(300);
   check("back to contacts as the start page", !(await p.evaluate(() => location.hash)).startsWith("#/calendar"));
 }
 
+// ---- kept filters come back in a new tab
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".filterbar");
+  await sleep(300);
+  await p.click('.filter-btn[title="Filter by label"]');
+  await p.waitForSelector(".filter-menu");
+  const tickLabel = (name: string) => p.evaluate((name) => {
+    const row = [...document.querySelectorAll(".filter-check")].find((r) => r.textContent!.trim() === name)!;
+    (row.querySelector("input") as HTMLInputElement).click();
+  }, name);
+  await tickLabel("Family");
+  await sleep(300);
+  // Not kept yet: a new tab starts without it.
+  const fresh = async () => {
+    const q = await browser.newPage();
+    await q.setViewport({ width: 1360, height: 700 });
+    await q.goto(`${BASE}/#/`, { waitUntil: "load" });
+    await q.waitForSelector(".filterbar");
+    await sleep(500);
+    const r = await q.evaluate(() => [document.querySelector(".filter-btn.active")?.textContent || "", document.querySelector(".list-head h1")!.textContent]);
+    await q.close();
+    return r;
+  };
+  check("without Keep, a new tab has no filter", (await fresh())[0] === "");
+  await tickLabel("Keep filters next time");
+  await sleep(600);
+  await shot("keep-filters");
+  await p.keyboard.press("Escape");
+  check("the pin shows filters are kept", !!(await p.$(".filter-pin.on")));
+  const kept = await fresh();
+  check("kept filters come back in a new tab", kept[0].includes("Family") && /of/.test(kept[1]!), JSON.stringify(kept));
+  // A change while kept is kept too.
+  await p.click('.filter-btn[title="Filter by label"]');
+  await p.waitForSelector(".filter-menu");
+  await tickLabel("Friends");
+  await sleep(600);
+  await p.keyboard.press("Escape");
+  check("a change to kept filters is kept", (await fresh())[0].includes("Friends"));
+  // Stop keeping with the pin.
+  await p.click(".filter-pin");
+  await sleep(600);
+  check("the pin stops keeping them", !(await p.$(".filter-pin.on")) && (await fresh())[0] === "");
+  check("this tab still has its filter", !!(await p.$(".filter-btn.active")));
+  await clickText(".filterbar .btn", "Clear filters");
+  await sleep(300);
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);

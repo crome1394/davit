@@ -1112,3 +1112,6 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .filter-chip { display: inline-flex; align-items: center; height: 32px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); max-width: 340px; }
 .filter-chip-text { border: 0; background: none; color: inherit; font: inherit; font-size: .88rem; font-weight: 600; padding: 0 2px 0 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-chip .icon-btn { width: 28px; height: 28px; color: inherit; margin-right: 2px; }
+.filter-keep { border-top: 1px solid var(--line); margin-top: 4px; font-size: .9rem; }
+.filterbar .filter-pin { width: 32px; height: 32px; color: var(--muted); }
+.filterbar .filter-pin.on { color: var(--accent); background: var(--accent-soft); }

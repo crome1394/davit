@@ -26,7 +26,11 @@ empty*. Case and accents don't matter, phone numbers compare by their
 digits, and dates also match by month name ("december"). Each condition
 shows as a chip: click it to change it, × to remove it. A contact must
 pass every condition (and the labels filter). Filters stay while you
-open contacts and come back, until you clear them or close the tab.
+open contacts and come back, until you clear them or close the tab. To
+keep them for next time, tick **Keep filters next time** in the Labels
+menu or click the pin beside the filters: they are then saved with your
+account, so they are there when you open Davit again, in any browser,
+until you clear them or click the pin again.
 
 The list's ⋮ menu chooses sorting by first or last name. **Choose
 columns…** (also the button at the right end of the column headings)

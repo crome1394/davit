@@ -1,9 +1,11 @@
 // Filters for the contact list: by label, and conditions on any field
 // ("Email contains gmail", "Birthday isn't empty"). Kept for the browser
-// tab's session so they survive opening a contact and coming back.
+// tab's session so they survive opening a contact and coming back, or,
+// with "Keep filters", saved with the account so they are there next time.
 
-import { h, add, clear, icon, menu, closeMenu, button, iconButton, prettyDate } from './dom.js';
-import { state } from './app.js';
+import { put } from './api.js';
+import { h, add, clear, icon, menu, closeMenu, button, iconButton, prettyDate, showError } from './dom.js';
+import { state, setting } from './app.js';
 
 const NONE = '\u0000none'; // "contacts without any label"
 const KEY = 'davit.filters';
@@ -57,20 +59,48 @@ export const OPS = {
 const FLAG_OPS = { yes: { label: 'yes' }, no: { label: 'no' } };
 const opsFor = (field) => (FIELDS[field]?.flag ? FLAG_OPS : OPS);
 
+/** Filters as stored, checked: anything unknown is dropped. */
+function tidy(f) {
+  const o = f && typeof f === 'object' ? f : {};
+  const conditions = Array.isArray(o.conditions)
+    ? o.conditions.filter((c) => c && FIELDS[c.field] && opsFor(c.field)[c.op]).map((c) => ({ field: c.field, op: c.op, value: String(c.value || '') }))
+    : [];
+  return { labels: Array.isArray(o.labels) ? o.labels.map(String) : [], labelMode: o.labelMode === 'all' ? 'all' : 'any', conditions };
+}
+
 function load() {
   try {
-    const f = JSON.parse(sessionStorage.getItem(KEY) || '{}');
-    const conditions = Array.isArray(f.conditions) ? f.conditions.filter((c) => c && FIELDS[c.field] && opsFor(c.field)[c.op]) : [];
-    return { labels: Array.isArray(f.labels) ? f.labels : [], labelMode: f.labelMode === 'all' ? 'all' : 'any', conditions };
+    return tidy(JSON.parse(sessionStorage.getItem(KEY) || '{}'));
   } catch {
-    return { labels: [], labelMode: 'any', conditions: [] };
+    return tidy({});
   }
 }
 
 export const filters = load();
 
+const keeping = () => setting('keepFilters', false) === true;
+
+/** Once signed in: kept filters come from the account. */
+export function initFilters() {
+  if (keeping()) Object.assign(filters, tidy(setting('filters', {})));
+}
+
+// Saved with the account without redrawing the page, which the filter
+// controls do themselves.
+async function saveToAccount(patch) {
+  Object.assign(state.session.settings, patch);
+  try {
+    await put('/account', { settings: state.session.settings });
+  } catch (e) { showError(e); }
+}
+
 function save() {
   sessionStorage.setItem(KEY, JSON.stringify(filters));
+  if (keeping()) saveToAccount({ filters: tidy(filters) });
+}
+
+function setKeep(on) {
+  saveToAccount(on ? { keepFilters: true, filters: tidy(filters) } : { keepFilters: false, filters: null });
 }
 
 /** Whether any filter is narrowing the list. */
@@ -153,6 +183,9 @@ function labelPicker(anchor, onChange) {
       state.labels.map((l) => h('label', { class: 'filter-check' },
         h('input', { type: 'checkbox', checked: on(l), onchange: () => toggle(l) }), icon('label'), h('span', {}, l))),
       h('label', { class: 'filter-check' }, h('input', { type: 'checkbox', checked: on(NONE), onchange: () => toggle(NONE) }), h('span', { class: 'icon' }), h('span', {}, 'No label')),
+      h('label', { class: 'filter-check filter-keep' },
+        h('input', { type: 'checkbox', checked: keeping(), onchange: (ev) => { setKeep(ev.target.checked); onChange(); } }), icon('keep'),
+        h('span', {}, 'Keep filters next time')),
       filters.labels.length ? h('div', { class: 'filter-foot' }, button('Clear', () => { filters.labels = []; save(); onChange(); draw(); }, { kind: 'text' })) : null);
   };
   draw();
@@ -208,5 +241,7 @@ export function filterBar(onChange) {
       iconButton('x', `Remove filter: ${describe(c)}`, () => { filters.conditions.splice(i, 1); save(); onChange(); }))),
     h('button', { type: 'button', class: 'filter-btn', title: 'Filter by any field', onclick: (ev) => conditionForm(ev.currentTarget, onChange) },
       icon('filter'), h('span', {}, filters.conditions.length ? 'Add filter' : 'Filter')),
+    filtering() || keeping() ? iconButton('keep', keeping() ? 'Filters are kept for next time: click to stop' : 'Keep these filters for next time',
+      () => { setKeep(!keeping()); onChange(); }, 'filter-pin' + (keeping() ? ' on' : '')) : null,
     filtering() ? button('Clear filters', () => { clearFilters(); onChange(); }, { kind: 'text' }) : null);
 }

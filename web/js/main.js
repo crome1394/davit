@@ -17,7 +17,7 @@ import { showSettings, appOfTab } from './settings.js';
 import { showCalendar, parseCalendarRoute, renderCalendarSide, calendarKey, refreshCalendar, closePopover, calendarHome } from './calendar.js';
 import { showEventEditor, calEditorIsDirty } from './calendit.js';
 import { startNotifier } from './notify.js';
-import { filterBar, applyFilters, filtering, clearFilters } from './filters.js';
+import { filterBar, applyFilters, filtering, clearFilters, initFilters } from './filters.js';
 
 const root = document.getElementById('app');
 let mainEl, sideEl, searchEl, accountEl;
@@ -629,6 +629,7 @@ async function start() {
     add(clear(root), emptyState('x', 'Davit cannot start', e.message, button('Try again', () => location.reload(), { kind: 'primary' })));
     return;
   }
+  initFilters();
   frame();
   startNotifier();
   onChange(() => { renderAccount(); renderSide(); renderMain({ keepScroll: true }); });

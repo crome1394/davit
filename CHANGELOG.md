@@ -8,6 +8,9 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- **Keep filters next time** (in the Labels menu, or the pin beside the
+  filters) saves the list's filters with the account, so they are still
+  set when Davit is opened again.
 - **Settings → Appearance → Start page** chooses whether Davit opens on
   contacts or the calendar.
 - Filter the contact list on any field (**Filter** above the list):
