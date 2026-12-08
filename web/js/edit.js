@@ -5,8 +5,8 @@
 // came from, so saving touches only what was changed here.
 
 import { api, get, post, put } from './api.js';
-import { h, add, clear, icon, iconButton, button, menu, showError, avatar, dialog, capital, MONTHS, toast } from './dom.js';
-import { state, go, bookPath, loadContacts, emptyState } from './app.js';
+import { h, add, clear, icon, iconButton, button, menu, showError, avatar, dialog, confirmDialog, capital, MONTHS, toast } from './dom.js';
+import { state, go, back, bookPath, loadContacts, emptyState } from './app.js';
 
 let dirtyCheck = () => false;
 export const editorIsDirty = () => dirtyCheck();
@@ -230,7 +230,13 @@ export async function showEditor(main, id) {
     h('button', { type: 'submit', hidden: true }));
 
   const saveBtn = button('Save', () => save(), { kind: 'primary' });
-  const leave = () => go(id ? `#/c/${id}` : '#/');
+  // Leaving goes Back to where the editor was opened from (the contact,
+  // or the list at the same row), so Back there does not return here.
+  const leave = async () => {
+    if (dirtyCheck() && !await confirmDialog('Discard changes?', 'This contact has changes that are not saved.', 'Discard', { danger: true })) return;
+    saved = true;
+    back(id ? `#/c/${id}` : '#/');
+  };
   const head = h('div', { class: 'detail-head sticky' },
     iconButton('x', 'Cancel', leave), h('h1', {}, id ? 'Edit contact' : 'New contact'), h('span', { class: 'grow' }), saveBtn);
 
@@ -248,7 +254,8 @@ export async function showEditor(main, id) {
       saved = true;
       await loadContacts();
       toast(id ? 'Saved.' : 'Contact created.', { ms: 2500 });
-      go(`#/c/${res.id}`);
+      if (id) back(`#/c/${id}`);
+      else go(`#/c/${res.id}`, { replace: true });
     } catch (e) {
       if (e.data && e.data.conflict) {
         dialog({

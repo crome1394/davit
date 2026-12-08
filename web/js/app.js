@@ -40,9 +40,26 @@ export async function setMe(contactId) {
   } catch (e) { showError(e); }
 }
 
-export function go(hash) {
+/** Goes to a page. `replace` swaps the current history entry, so Back
+ * skips the page being left (the editor after saving, say). */
+export function go(hash, { replace = false } = {}) {
   if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange'));
+  else if (replace) location.replace(hash);
   else location.hash = hash;
+}
+
+// Each history entry Davit shows records how many of its own pages lie
+// behind it, so Back never leaves Davit and is never offered a loop.
+export const canGoBack = () => (history.state?.depth ?? 0) > 0;
+
+/** Back to the page before; `fallback` when Davit was opened here. */
+export function back(fallback = '#/') {
+  if (canGoBack()) history.back(); else go(fallback, { replace: true });
+}
+
+/** Adds to what the current history entry remembers. */
+export function remember(patch) {
+  history.replaceState({ ...history.state, ...patch }, '');
 }
 
 export async function loadSession() {

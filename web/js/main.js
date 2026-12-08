@@ -7,6 +7,7 @@ import {
 import {
   state, onChange, go, loadSession, loadContacts, chooseBook, sorted, labelCount, removeContacts, setStar,
   labelMenu, exportContacts, moveContacts, mergeContacts, createLabel, bookPath, emptyState, saveSettings, setting, meContact, applyAccent,
+  back, remember,
 } from './app.js';
 import { showLogin } from './login.js';
 import { showDetail } from './detail.js';
@@ -22,6 +23,7 @@ let mainEl, sideEl, searchEl, accountEl;
 let route = { name: 'list' };
 let cursor = -1;        // keyboard position in the list
 let anchor = -1;        // row index a shift-click range starts from
+let depth = -1;         // Davit pages behind the current one (see canGoBack)
 
 function applyTheme() {
   const t = localStorage.getItem('davit.theme') || 'system';
@@ -71,7 +73,7 @@ function frame() {
     ));
   renderAccount();
   sideEl = h('nav', { class: 'sidebar', 'aria-label': 'Sections' });
-  mainEl = h('main', { class: 'main', tabIndex: -1 });
+  mainEl = h('main', { class: 'main', tabIndex: -1, onscroll: rememberScroll });
   const scrim = h('div', { class: 'scrim', onclick: () => document.body.classList.remove('nav-open') });
   add(clear(root), top, h('div', { class: 'layout' }, sideEl, scrim, mainEl));
 }
@@ -201,6 +203,31 @@ function visibleContacts() {
 
 let shown = []; // the rows on screen, in order
 
+// The list's history entry remembers where it was scrolled to and which
+// row was opened, so coming Back lands on the same row.
+function leaveList(index) {
+  if (route.name === 'list') remember({ listScroll: mainEl.scrollTop, listRow: index });
+}
+
+function restoreListPlace() {
+  const st = history.state || {};
+  mainEl.scrollTop = st.listScroll || 0;
+  const rows = [...mainEl.querySelectorAll('.row[data-id]')];
+  const r = Number.isInteger(st.listRow) ? rows[st.listRow] : null;
+  if (!r) return;
+  cursor = st.listRow;
+  r.focus({ preventScroll: true });
+  const box = r.getBoundingClientRect(), view = mainEl.getBoundingClientRect();
+  if (box.top < view.top + 48 || box.bottom > view.bottom) r.scrollIntoView({ block: 'center' });
+}
+
+let scrollTimer = 0;
+function rememberScroll() {
+  clearTimeout(scrollTimer);
+  const at = location.hash;
+  scrollTimer = setTimeout(() => { if (route.name === 'list' && location.hash === at) remember({ listScroll: mainEl.scrollTop }); }, 200);
+}
+
 function row(c, index) {
   const selected = state.selected.has(c.id);
   // Shift-click gives every row between the last one clicked and this one
@@ -222,11 +249,12 @@ function row(c, index) {
     renderMain({ keepScroll: true });
   };
   const job = [c.title, c.org].filter(Boolean).join(', ');
+  const open = (edit) => { leaveList(index); go(`#/c/${c.id}${edit ? '/edit' : ''}`); };
   const el = h('div', {
     class: 'row' + (selected ? ' selected' : ''), role: 'row', tabIndex: 0, 'data-id': c.id,
     onmousedown: (ev) => { if (ev.shiftKey) ev.preventDefault(); },
-    onclick: (ev) => { if (ev.ctrlKey || ev.metaKey || ev.shiftKey) toggle(ev); else go(`#/c/${c.id}`); },
-    onkeydown: (ev) => { if (ev.key === 'Enter') go(`#/c/${c.id}`); },
+    onclick: (ev) => { if (ev.ctrlKey || ev.metaKey || ev.shiftKey) toggle(ev); else open(false); },
+    onkeydown: (ev) => { if (ev.key === 'Enter') open(false); },
   },
   h('div', { class: 'cell name' },
     h('span', { class: 'pick', onclick: toggle, title: selected ? 'Deselect' : 'Select', role: 'checkbox', 'aria-checked': String(selected) },
@@ -238,7 +266,7 @@ function row(c, index) {
   h('div', { class: 'cell labels' }, c.labels.slice(0, 3).map((l) => h('span', { class: 'chip' }, l)), c.labels.length > 3 ? h('span', { class: 'chip' }, `+${c.labels.length - 3}`) : null),
   h('div', { class: 'cell acts' },
     iconButton('star', c.starred ? 'Remove star' : 'Star', (ev) => { ev.stopPropagation(); setStar([c.id], !c.starred); }, c.starred ? 'starred' : 'unstarred'),
-    iconButton('edit', 'Edit', (ev) => { ev.stopPropagation(); go(`#/c/${c.id}/edit`); }, 'hover-only'),
+    iconButton('edit', 'Edit', (ev) => { ev.stopPropagation(); open(true); }, 'hover-only'),
     iconButton('more', 'More', (ev) => {
       ev.stopPropagation();
       const b = ev.currentTarget;
@@ -377,20 +405,22 @@ async function onRoute() {
   if (route.name === 'cal-edit' && calEditorIsDirty() && next.name !== 'cal-edit') {
     const leave = await confirmDialog('Discard changes?', 'This event has changes that are not saved.', 'Discard', { danger: true });
     if (!leave) {
-      history.replaceState(null, '', route.id ? `#/calendar/edit/${route.id}${route.at ? `/${route.at}` : ''}` : '#/calendar/new');
+      history.replaceState({ depth }, '', route.id ? `#/calendar/edit/${route.id}${route.at ? `/${route.at}` : ''}` : '#/calendar/new');
       return;
     }
   }
   if (route.name === 'edit' && editorIsDirty() && !(next.name === 'edit' && next.id === route.id)) {
     const leave = await confirmDialog('Discard changes?', 'This contact has changes that are not saved.', 'Discard', { danger: true });
     if (!leave) {
-      history.replaceState(null, '', route.id ? `#/c/${route.id}/edit` : '#/new');
+      history.replaceState({ depth }, '', route.id ? `#/c/${route.id}/edit` : '#/new');
       return;
     }
   }
   route = next;
   cursor = -1;
   anchor = -1;
+  if (history.state?.depth === undefined) remember({ depth: depth + 1 });
+  depth = history.state.depth;
   closePopover();
   document.body.classList.remove('nav-open');
   document.body.classList.toggle('app-calendar', inCalendar());
@@ -406,7 +436,7 @@ async function onRoute() {
     case 'settings': await showSettings(mainEl, route.tab); break;
     case 'calendar': await showCalendar(mainEl, route); break;
     case 'cal-edit': await showEventEditor(mainEl, route); break;
-    default: renderMain(); mainEl.scrollTop = 0;
+    default: renderMain(); restoreListPlace();
   }
 }
 
@@ -455,7 +485,7 @@ function onKey(ev) {
   if (ev.key === 'Escape') {
     if (typing && t === searchEl) { searchEl.value = ''; state.query = ''; searchEl.blur(); renderMain(); return; }
     if (typing) return;
-    if (state.selected.size) { state.selected.clear(); renderMain({ keepScroll: true }); } else if (!['list', 'edit', 'calendar', 'cal-edit'].includes(route.name)) history.back();
+    if (state.selected.size) { state.selected.clear(); renderMain({ keepScroll: true }); } else if (!['list', 'edit', 'calendar', 'cal-edit'].includes(route.name)) back();
     return;
   }
   if (typing) return;
@@ -481,8 +511,8 @@ function onKey(ev) {
       selectAtCursor(true, true);
       break;
     case 's': if (id) { const c = state.contacts.find((x) => x.id === id); if (c) setStar([id], !c.starred); } break;
-    case 'e': if (id) go(`#/c/${id}/edit`); break;
-    case '#': if (state.selected.size) removeContacts([...state.selected]); else if (id) removeContacts([id], () => { if (route.name === 'detail') go('#/'); }); break;
+    case 'e': if (id) { if (focused) leaveList(cursor >= 0 ? cursor : [...mainEl.querySelectorAll('.row[data-id]')].indexOf(focused)); go(`#/c/${id}/edit`); } break;
+    case '#': if (state.selected.size) removeContacts([...state.selected]); else if (id) removeContacts([id], () => { if (route.name === 'detail') back(); }); break;
     default:
   }
 }

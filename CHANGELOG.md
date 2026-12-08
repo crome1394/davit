@@ -12,6 +12,11 @@ All notable changes to Davit. The format follows
   name (some apps write only that) no longer replaces the name with its
   company, email address or phone number, and such a contact can be saved
   even when it has nothing else.
+- Back no longer loops between a contact and its editor. Saving or
+  cancelling returns to where the editor was opened from, and Back from a
+  contact returns to the list scrolled to the same place, with that
+  contact's row focused. Back after deleting a contact no longer opens the
+  deleted contact.
 - Shift-click selects exactly the rows between the two clicks. Before, a
   range started from a starred contact took in the wrong rows (starred
   contacts are listed twice), and a shift-click could do nothing at all

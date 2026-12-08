@@ -32,6 +32,10 @@ Click the picture to add a photo; it is cropped square and scaled down.
 Save with the button or Ctrl+Enter. If the contact was changed on a phone
 while you were editing, Davit tells you instead of overwriting it.
 
+Saving or cancelling goes back to where the editor was opened from: the
+contact's page, or the list. Back from there returns to the list, scrolled
+to the same place with the contact you opened highlighted.
+
 ## Labels
 
 Labels group contacts ("Family", "Work"); a contact can have several. Create

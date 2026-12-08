@@ -114,6 +114,77 @@ await sleep(300);
   await sleep(200);
 }
 
+// ---- Back from the contact page and the editor returns to the same row
+{
+  await p.setViewport({ width: 1360, height: 480 });
+  await sleep(200);
+  const hash = () => p.evaluate(() => location.hash);
+  const main = () => p.$eval("main", (m) => m.scrollTop);
+  const focusedId = () => p.evaluate(() => (document.activeElement as HTMLElement).dataset?.id);
+  const r = await rows();
+  const target = r.length - 3;
+  await r[target].evaluate((e) => e.scrollIntoView({ block: "center" }));
+  await sleep(300);
+  const scrolled = await main();
+  const id = await r[target].evaluate((e) => (e as HTMLElement).dataset.id);
+  check("the list is scrolled for this test", scrolled > 100, String(scrolled));
+  await (await r[target].$(".name-text"))!.click();
+  await p.waitForSelector(".hero");
+  await clickText(".detail-head .btn", "Edit");
+  await p.waitForSelector(".editor");
+  await p.type('input[placeholder="Department"]', " Dept");
+  await clickText(".detail-head .btn", "Save");
+  await p.waitForSelector(".hero");
+  await sleep(300);
+  check("saving returns to the contact", (await hash()) === `#/c/${id}`, await hash());
+  await p.click('.detail-head .icon-btn[title="Back"]');
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  check("Back after saving goes to the list, not the editor", (await hash()) === "", await hash());
+  check("the list is scrolled where it was", Math.abs((await main()) - scrolled) < 4, `${await main()} vs ${scrolled}`);
+  check("the opened contact's row has the focus", (await focusedId()) === id, String(await focusedId()));
+  check("no Davit page is behind the list", await p.evaluate(() => history.state.depth === 0));
+
+  // Edit straight from the list, then save: back on the list, same row.
+  const r2 = await rows();
+  await r2[target].hover();
+  await (await r2[target].$('.icon-btn[title="Edit"]'))!.click();
+  await p.waitForSelector(".editor");
+  await p.type('input[placeholder="Department"]', "2");
+  await p.keyboard.down("Control"); await p.keyboard.press("s"); await p.keyboard.up("Control");
+  await p.waitForSelector(".row[data-id]");
+  await sleep(400);
+  check("saving an edit opened from the list returns to the list", (await hash()) === "", await hash());
+  check("at the same place", Math.abs((await main()) - scrolled) < 4 && (await focusedId()) === id, `${await main()} ${await focusedId()}`);
+
+  // Cancel goes back to the contact, and Back from there to the list.
+  await (await (await rows())[target].$(".name-text"))!.click();
+  await p.waitForSelector(".hero");
+  await clickText(".detail-head .btn", "Edit");
+  await p.waitForSelector(".editor");
+  await p.click('.detail-head .icon-btn[title="Cancel"]');
+  await p.waitForSelector(".hero");
+  await sleep(300);
+  check("cancel returns to the contact", (await hash()) === `#/c/${id}`, await hash());
+  await p.goBack();
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  check("the browser's Back then goes to the list", (await hash()) === "", await hash());
+
+  // A new contact: after saving, Back goes to the list.
+  await p.keyboard.press("c");
+  await p.waitForSelector(".editor");
+  await p.type('input[placeholder="First name"]', "Backtest");
+  await clickText(".detail-head .btn", "Save");
+  await p.waitForSelector(".hero");
+  await sleep(300);
+  await p.click('.detail-head .icon-btn[title="Back"]');
+  await sleep(400);
+  check("Back from a new contact goes to the list", (await hash()) === "" && !!(await p.$(".row[data-id]")), await hash());
+  await p.setViewport({ width: 1360, height: 700 });
+  await sleep(200);
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);

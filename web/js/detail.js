@@ -2,7 +2,7 @@
 
 import { get, post } from './api.js';
 import { h, add, clear, icon, iconButton, button, menu, showError, avatar, when, prettyDate, capital, dialog, download, toast, copyText } from './dom.js';
-import { state, go, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState, setMe } from './app.js';
+import { state, go, back, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState, setMe } from './app.js';
 
 export function typeLabel(item) {
   if (item.type === 'custom') return item.label;
@@ -52,16 +52,16 @@ export async function showDetail(main, id) {
       { label: 'Export', icon: 'download', run: () => download(`/api/contacts/${id}/vcard`) },
       { label: 'Show QR code', icon: 'qr', run: () => qrDialog(id, name) },
       { label: 'History', icon: 'clock', run: () => historyDialog(id, reload) },
-      state.session.books.length > 1 ? { label: 'Move to…', icon: 'move', run: () => moveContacts(b, [id], () => go('#/')) } : null,
+      state.session.books.length > 1 ? { label: 'Move to…', icon: 'move', run: () => moveContacts(b, [id], () => back()) } : null,
       isMe ? { label: 'This is not me', icon: 'user', run: async () => { await setMe(null); reload(); } }
         : { label: 'This is me', icon: 'user', run: async () => { await setMe(id); reload(); } },
       '-',
-      { label: 'Delete', icon: 'trash', danger: true, run: () => removeContacts([id], () => go('#/')) },
+      { label: 'Delete', icon: 'trash', danger: true, run: () => removeContacts([id], () => back()) },
     ]);
   };
 
   const head = h('div', { class: 'detail-head' },
-    iconButton('back', 'Back', () => (history.length > 1 ? history.back() : go('#/'))),
+    iconButton('back', 'Back', () => back()),
     h('span', { class: 'grow' }),
     iconButton('star', c.starred ? 'Remove star' : 'Star', async () => { await setStar([id], !c.starred); reload(); }, c.starred ? 'starred' : 'unstarred'),
     button('Edit', () => go(`#/c/${id}/edit`), { kind: 'primary', icon: 'edit' }),
