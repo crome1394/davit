@@ -272,6 +272,7 @@ await sleep(300);
   check("a new label is added to the list, ticked", (await state("Batch")) === "all");
   await clickText("dialog[open] .btn", "Apply");
   await sleep(800);
+  check("the toast says what changed", (await text("#toasts")).includes(`Added Batch and removed ${partial} for ${picked.length} contacts.`), await text("#toasts"));
   const after = await labelsOf();
   check("the label is removed from every selected contact", after.picked.every((x) => !x.includes(partial)), JSON.stringify(after.picked));
   check("the new label is on every selected contact", after.picked.every((x) => x.includes("Batch")), JSON.stringify(after.picked));

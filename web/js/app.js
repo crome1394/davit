@@ -258,8 +258,8 @@ function labelsDialog(ids, done) {
         if (!addL.length && !remove.length) return true;
         await post(`${bookPath()}/labels/apply`, { ids, add: addL, remove });
         await loadContacts();
-        const parts = [addL.length ? `added ${addL.join(', ')}` : '', remove.length ? `removed ${remove.join(', ')}` : ''].filter(Boolean);
-        toast(`Labels ${parts.join('; ')} for ${chosen.length} contacts.`);
+        const parts = [addL.length ? `Added ${addL.join(', ')}` : '', remove.length ? `${addL.length ? 'removed' : 'Removed'} ${remove.join(', ')}` : ''].filter(Boolean);
+        toast(`${parts.join(' and ')} for ${chosen.length} contacts.`);
         if (done) done();
         return true;
       },
