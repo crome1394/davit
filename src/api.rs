@@ -474,7 +474,7 @@ struct SaveBody {
 
 fn has_substance(v: &contact::View) -> bool {
     let filled = |s: &String| !s.trim().is_empty();
-    [&v.given, &v.family, &v.middle, &v.company, &v.nickname].into_iter().any(filled)
+    [&v.full_name, &v.given, &v.family, &v.middle, &v.company, &v.nickname].into_iter().any(filled)
         || v.emails.iter().chain(&v.phones).any(|i| filled(&i.value))
 }
 

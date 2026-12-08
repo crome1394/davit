@@ -226,6 +226,24 @@ async fn incremental_sync() {
 }
 
 #[tokio::test]
+async fn a_contact_with_only_a_display_name_can_be_edited() {
+    let s = server();
+    let path = format!("{BOOK}card-fn.vcf");
+    s.dav("PUT", &path, &[], "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:fn-only\r\nFN:Wes Lane\r\nEND:VCARD\r\n").await;
+    let cookie = s.login().await;
+    let session = s.api("GET", "/api/session", &cookie, Value::Null).await.json();
+    let book = session["books"][0]["id"].as_i64().unwrap();
+    let list = s.api("GET", &format!("/api/books/{book}/contacts"), &cookie, Value::Null).await.json();
+    let id = list["contacts"][0]["id"].as_i64().unwrap();
+    let mut got = s.api("GET", &format!("/api/contacts/{id}"), &cookie, Value::Null).await.json();
+    got["contact"]["notes"] = json!("Met at the fair");
+    let r = s.api("PUT", &format!("/api/contacts/{id}"), &cookie, json!({ "etag": got["etag"], "contact": got["contact"] })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let synced = s.dav("GET", &path, &[], "").await.body;
+    assert!(synced.contains("FN:Wes Lane\r\n") && synced.contains("NOTE:Met at the fair\r\n"), "{synced}");
+}
+
+#[tokio::test]
 async fn web_edit_keeps_what_the_phone_wrote() {
     let s = server();
     let path = format!("{BOOK}card-1.vcf");

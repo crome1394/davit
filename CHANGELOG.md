@@ -8,6 +8,10 @@ All notable changes to Davit. The format follows
 
 ### Fixed
 
+- Editing a contact that has a display name but no separate first and last
+  name (some apps write only that) no longer replaces the name with its
+  company, email address or phone number, and such a contact can be saved
+  even when it has nothing else.
 - Shift-click selects exactly the rows between the two clicks. Before, a
   range started from a starred contact took in the wrong rows (starred
   contacts are listed twice), and a shift-click could do nothing at all

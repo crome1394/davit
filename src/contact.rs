@@ -604,20 +604,23 @@ pub fn apply(card: &mut VCard, new: &View) -> Result<(), String> {
     }
 
     // The display name follows the name parts unless it was typed by hand.
+    // A contact without name parts is called by its company, email or
+    // phone; its display name follows that only if it was taken from it,
+    // never when an app wrote a display name of its own.
     let composed = compose_name(new);
-    let fallback = || {
-        [new.company.trim(), new.emails.first().map_or("", |e| e.value.trim()), new.phones.first().map_or("", |p| p.value.trim())]
+    let fallback = |v: &View| {
+        [v.company.trim(), v.emails.first().map_or("", |e| e.value.trim()), v.phones.first().map_or("", |p| p.value.trim())]
             .into_iter()
             .find(|s| !s.is_empty())
             .unwrap_or("")
             .to_string()
     };
     let fn_now = card.text("FN");
-    let auto_before = compose_name(&old);
+    let derived_before = !is_person_named(&old) && fn_now.trim() == fallback(&old);
     if new.full_name.trim() != old.full_name.trim() && !new.full_name.trim().is_empty() {
         card.set_single("FN", Some(escape(new.full_name.trim())));
-    } else if name_changed || fn_now.trim().is_empty() || (auto_before.is_empty() && !is_person_named(&old)) {
-        let name = if composed.is_empty() { fallback() } else { composed };
+    } else if name_changed || fn_now.trim().is_empty() || derived_before {
+        let name = if composed.is_empty() { fallback(new) } else { composed };
         card.set_single("FN", Some(escape(&name)));
     }
 
@@ -991,6 +994,27 @@ mod tests {
         apply(&mut card, &v).unwrap();
         assert_eq!(card.text("FN"), "Ada King");
         assert_eq!(card.value("N"), Some("King;Ada;;;"));
+    }
+
+    #[test]
+    fn a_display_name_without_name_parts_survives_an_edit() {
+        // Some apps write only FN. Editing another field must keep it.
+        let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Wes Lane\r\nTEL:+1 555 0100\r\nEND:VCARD\r\n";
+        let mut card = parse_one(text).unwrap();
+        let mut v = view(&card);
+        v.department = "Sales".into();
+        apply(&mut card, &v).unwrap();
+        assert_eq!(card.text("FN"), "Wes Lane", "{}", card.to_text());
+    }
+
+    #[test]
+    fn a_display_name_taken_from_the_company_follows_it() {
+        let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Acme\r\nORG:Acme\r\nEND:VCARD\r\n";
+        let mut card = parse_one(text).unwrap();
+        let mut v = view(&card);
+        v.company = "Acme Ltd".into();
+        apply(&mut card, &v).unwrap();
+        assert_eq!(card.text("FN"), "Acme Ltd");
     }
 
     #[test]
