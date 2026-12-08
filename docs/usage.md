@@ -280,9 +280,11 @@ each syncs separately. Select contacts and choose **Move** to move them.
 |---|---|
 | `/` | Search |
 | `c` | Create contact |
-| `j` / `k` | Next / previous contact |
+| `j` / `k` | Next / previous contact (in the list, and on a contact's page) |
+| `←` / `→` | Previous / next contact, on a contact's page |
 | `Enter` | Open |
 | `x` | Select |
+| `Shift+x`, `Shift+j` / `Shift+k` | Select a range |
 | `s` | Star |
 | `e` | Edit |
 | `#` | Delete |

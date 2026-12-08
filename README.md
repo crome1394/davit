@@ -27,8 +27,8 @@ CalDAV, and have a web interface for everything else.
 | **Invitations** | Guests by email through your own provider (Gmail, iCloud, Yahoo, Fastmail, any SMTP/IMAP); answers read back; subscribe to calendars by address |
 | **Notifications** | Reminders on the phone through DAVx5, and in the browser while Davit is open |
 | **Nothing lost** | Cards and events are stored as sent; an edit changes only the edited lines, unknown fields stay |
-| **Contacts** | Names, phones, emails, addresses, dates, websites, chat, relations, custom fields, photos |
-| **Organise** | Labels (both ways phones store groups), stars, search, sort, several address books |
+| **Contacts** | Names, phones, emails, addresses, dates, websites, chat, relations, custom fields, photos (paste or drop); every field on the page, edited in place with a double-click |
+| **Organise** | Labels (both ways phones store groups), stars, search, sort, filters on labels and any field (kept if you like), your choice of columns, several address books |
 | **Fix** | Finds duplicates and merges them without dropping a detail |
 | **Undo** | Trash for 30 days for contacts and events (also for deletions made on a phone), history of every change |
 | **Move** | Import vCard 2.1/3.0/4.0 (Google, Apple, phones); export one, some or all; QR code |
@@ -41,6 +41,10 @@ CalDAV, and have a web interface for everything else.
 | Contact | Editor |
 |---|---|
 | ![A contact](docs/screenshots/contact.png) | ![Editing a contact](docs/screenshots/editor.png) |
+
+| Filters | Columns |
+|---|---|
+| ![Filtered by label and email](docs/screenshots/filters.png) | ![Choosing the list's columns](docs/screenshots/columns.png) |
 
 | Merge and fix | Phone sync |
 |---|---|
@@ -71,7 +75,7 @@ see [docs/deploy.md](docs/deploy.md).
 |---|---|
 | [docs/deploy.md](docs/deploy.md) | Install on Debian/Ubuntu or a Proxmox LXC, reverse proxy, upgrades, settings |
 | [docs/sync.md](docs/sync.md) | Connecting DAVx5 and other clients, groups, troubleshooting |
-| [docs/usage.md](docs/usage.md) | The web interface: editing, labels, merging, import/export, shortcuts |
+| [docs/usage.md](docs/usage.md) | The web interface: the list, filters, columns, editing, labels, merging, import/export, shortcuts |
 | [docs/security.md](docs/security.md) | What protects your contacts, and what you should set up |
 | [docs/backup.md](docs/backup.md) | Backups, encryption, restoring contacts or the whole database |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it works inside |
@@ -80,7 +84,7 @@ see [docs/deploy.md](docs/deploy.md).
 
 ## Status
 
-Version 0.1: contacts only. Calendars (CalDAV) and passkeys are planned.
+Version 0.1: contacts and calendars. Passkeys are planned.
 The sync protocol is covered by automated tests that replay what a client
 sends; test it with your own phone and a copy of your contacts before you
 rely on it.

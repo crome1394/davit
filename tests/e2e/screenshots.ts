@@ -43,6 +43,35 @@ await p.goto(`${BASE}/#/settings/sync`);
 await sleep(700);
 await p.screenshot({ path: `${OUT}/sync.png` });
 
+// The list narrowed by a label and a field filter.
+await p.goto(`${BASE}/#/`);
+await p.waitForSelector(".filterbar");
+await p.click('.filter-btn[title="Filter by label"]');
+await p.waitForSelector(".filter-menu");
+await p.evaluate(() => {
+  const row = [...document.querySelectorAll(".filter-check")].find((r) => r.textContent!.trim() === "Work")!;
+  (row.querySelector("input") as HTMLInputElement).click();
+});
+await p.keyboard.press("Escape");
+await p.click('.filter-btn[title="Filter by any field"]');
+await p.waitForSelector(".filter-form");
+await p.select('.filter-form select[aria-label="Field"]', "email");
+await p.type('.filter-form input[aria-label="Text"]', "example.org");
+await sleep(300);
+await p.screenshot({ path: `${OUT}/filters.png` });
+await p.evaluate(() => (document.querySelector(".filter-form button[type=submit]") as HTMLElement).click());
+await sleep(300);
+await p.evaluate(() => [...document.querySelectorAll<HTMLElement>(".filterbar .btn")].find((b) => b.textContent!.includes("Clear filters"))!.click());
+await sleep(300);
+
+// Choosing the list's columns.
+await p.click('.row.cols .icon-btn[title="Choose columns"]');
+await p.waitForSelector("dialog[open] .col-pick-row");
+await sleep(300);
+await p.screenshot({ path: `${OUT}/columns.png` });
+await p.keyboard.press("Escape");
+await sleep(200);
+
 await p.evaluate(() => localStorage.setItem("davit.theme", "dark"));
 await p.setViewport({ width: 390, height: 780, deviceScaleFactor: 2 });
 await p.goto(`${BASE}/#/`);
