@@ -53,7 +53,7 @@ browser ────────┘                           └────►
 | `src/fetch.rs` | Downloading a photo a card holds only as a link; the only outbound request, on the owner's request, to public `https` addresses |
 | `src/backup.rs` | Backup files, encryption, restore, the background scheduler |
 | `src/web.rs` | Serving `web/` |
-| `web/` | The UI: `index.html`, `app.css`, ES modules in `web/js/` (`calendar.js` the calendar views, `calendit.js` its editor, `themes.js` the event pictures, `notify.js` reminders in the browser) |
+| `web/` | The UI: `index.html`, `app.css`, ES modules in `web/js/` (`calendar.js` the calendar views, `calendit.js` its editor, `themes.js` the event pictures, `notify.js` reminders in the browser). Pages are `#/` routes; each history entry records how many Davit pages lie behind it (`depth`) and the list's entry its scroll position and opened row, so Back returns to the same place and never leaves Davit |
 
 ## The rule that prevents degradation
 
@@ -226,4 +226,4 @@ keeps the old file beside it.
 |---|---|
 | unit tests in `src/*.rs` | Round trips, patching, merging, SQL behaviour, TOTP vectors, filters, backups |
 | `tests/server.rs` | The whole router: a DAVx5-style sync session, web edits seen by sync, sign-in rules |
-| `tests/e2e/` | The UI in headless Chrome against a throwaway server |
+| `tests/e2e/` | The UI in headless Chrome against a throwaway server: `flows.ts` the main flows, `contacts.ts` the list, contact page and editor details, `calendar.ts` the calendar |

@@ -8,6 +8,9 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- Previous and next arrows on a contact's page go through the contacts in
+  the order the list showed them (also J/K or ←/→). Back returns to the
+  list at the last contact seen.
 - Double-click a value on a contact's page to edit it in place, without
   opening the editor; Enter or clicking elsewhere saves, Escape cancels.
   Empty fields can be filled in the same way, and **+** adds another phone,

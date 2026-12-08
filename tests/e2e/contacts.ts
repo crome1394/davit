@@ -495,6 +495,51 @@ await sleep(300);
   await sleep(300);
 }
 
+// ---- previous and next on the contact page follow the list
+{
+  await p.setViewport({ width: 1360, height: 480 });
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  // Narrow the list to the "Work" label: the order to step through.
+  await clickText(".sidebar .nav-item", "Work");
+  await p.waitForSelector(".row[data-id]");
+  await sleep(300);
+  const ids = await p.$$eval(".row[data-id]", (els) => els.map((e) => (e as HTMLElement).dataset.id));
+  const hash = () => p.evaluate(() => location.hash);
+  await (await (await rows())[0].$(".name-text"))!.click();
+  await p.waitForSelector(".stepper");
+  await sleep(300);
+  check("the page says where it is in the list", (await text(".step-count")) === `1 of ${ids.length}`, await text(".step-count"));
+  check("previous is disabled on the first", await p.$eval('.stepper .icon-btn[title="Previous contact"]', (b) => (b as HTMLButtonElement).disabled));
+  await p.click('.stepper .icon-btn[title="Next contact"]');
+  await p.waitForSelector(".hero");
+  await sleep(400);
+  check("next opens the next contact in the list", (await hash()) === `#/c/${ids[1]}` && (await text(".step-count")) === `2 of ${ids.length}`, await hash());
+  await p.keyboard.press("j");
+  await sleep(500);
+  await shot("stepper");
+  check("j goes to the next one", (await hash()) === `#/c/${ids[2]}`, await hash());
+  await p.keyboard.press("ArrowLeft");
+  await sleep(500);
+  check("left arrow goes back one", (await hash()) === `#/c/${ids[1]}`, await hash());
+  // Edit in place, then move on: the edit is saved on the way.
+  await (await p.$('.frow[data-field="suffix"] .field-value'))!.click({ count: 2 });
+  await sleep(200);
+  await p.keyboard.type("Jr");
+  await p.click('.stepper .icon-btn[title="Next contact"]');
+  await sleep(900);
+  check("moving on saves an open field", (await hash()) === `#/c/${ids[2]}` &&
+    (await p.evaluate(async (id) => (await (await fetch(`/api/contacts/${id}`)).json()).contact.suffix, ids[1])) === "Jr");
+  check("and shows the next contact, not the saved one", (await text(".step-count")) === `3 of ${ids.length}`);
+  await p.click('.detail-head .icon-btn[title="Back"]');
+  await p.waitForSelector(".row[data-id]");
+  await sleep(400);
+  check("Back from there returns to the list", (await hash()).startsWith("#/label/"), await hash());
+  check("on the last contact seen", (await p.evaluate(() => (document.activeElement as HTMLElement).dataset?.id)) === ids[2]);
+  await p.setViewport({ width: 1360, height: 700 });
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);

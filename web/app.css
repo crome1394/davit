@@ -1082,3 +1082,8 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
 .inline-edit > .addr, .inline-edit > .date-parts { flex: 1 1 100%; display: grid; gap: 8px; }
 .inline-edit > .date-parts { grid-template-columns: 1.4fr .8fr 1.2fr; }
 .inline-hint { flex-basis: 100%; font-size: .78rem; }
+
+/* Previous and next on a contact's page */
+.stepper { display: flex; align-items: center; gap: 2px; margin-left: 8px; }
+.step-count { color: var(--muted); font-size: .85rem; min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+.stepper .icon-btn:disabled { opacity: .35; cursor: default; }

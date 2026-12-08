@@ -13,6 +13,8 @@ export const state = {
   loaded: false,
   selected: new Set(),
   query: '',
+  order: [],         // contact ids in the order the list last showed them
+  lastViewed: null,  // the contact whose page was shown last
 };
 
 const listeners = new Set();

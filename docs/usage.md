@@ -43,6 +43,12 @@ an email address, phone number or website still opens it. If a phone
 changed the contact since the page was loaded, Davit says so, shows the
 current version and saves nothing.
 
+The arrows at the top go to the previous and next contact in the list you
+came from (a search, a label or the whole list), with **J/K** or **←/→**
+from the keyboard. They are handy for going through several contacts in
+a row; an open field is saved on the way. Back returns to the list, at
+the last contact you looked at.
+
 ## Editing
 
 **Create contact** or **Edit** opens the editor. Add as many phones,

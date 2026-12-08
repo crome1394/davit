@@ -3,7 +3,7 @@
 import { get, post, put } from './api.js';
 import { TYPES, input, typePicker, dateInput, addressInputs } from './edit.js';
 import { h, add, clear, icon, iconButton, button, menu, showError, avatar, when, prettyDate, capital, dialog, download, toast, copyText } from './dom.js';
-import { state, go, back, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState, setMe, setting, saveSettings } from './app.js';
+import { state, go, back, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState, setMe, setting, saveSettings, sorted } from './app.js';
 
 export function typeLabel(item) {
   if (item.type === 'custom') return item.label;
@@ -164,6 +164,23 @@ function sectionCard(sec, c, showEmpty, startEdit) {
 
 let renderToken = 0; // the latest contact page asked for; older loads give way
 
+// Previous and next go through the contacts in the order the list showed
+// them (or the whole address book, sorted, when no list was shown). The
+// history entry is replaced, so Back still returns to the list.
+function neighbours(id) {
+  let order = state.order.length ? state.order : sorted(state.contacts).map((c) => c.id);
+  if (!order.includes(id)) order = sorted(state.contacts).map((c) => c.id);
+  const i = order.indexOf(id);
+  return { i, n: order.length, prev: i > 0 ? order[i - 1] : null, next: i >= 0 && i < order.length - 1 ? order[i + 1] : null };
+}
+
+export function stepContact(delta) {
+  const id = Number(location.hash.split('/')[2]);
+  const nb = neighbours(id);
+  const to = delta < 0 ? nb.prev : nb.next;
+  if (to) go(`#/c/${to}`, { replace: true });
+}
+
 export async function showDetail(main, id) {
   const token = ++renderToken;
   add(clear(main), h('p', { class: 'loading' }, 'Loading…'));
@@ -289,8 +306,17 @@ function renderDetail(main, id, data) {
     ]);
   };
 
+  state.lastViewed = id;
+  const nb = neighbours(id);
+  const step = (dir) => {
+    const b = iconButton(dir < 0 ? 'left' : 'right', dir < 0 ? 'Previous contact' : 'Next contact', () => stepContact(dir), 'step');
+    b.disabled = !(dir < 0 ? nb.prev : nb.next);
+    return b;
+  };
   const head = h('div', { class: 'detail-head' },
     iconButton('back', 'Back', () => back()),
+    nb.i >= 0 ? h('div', { class: 'stepper', role: 'group', 'aria-label': 'Other contacts' },
+      step(-1), h('span', { class: 'step-count' }, `${nb.i + 1} of ${nb.n}`), step(1)) : null,
     h('span', { class: 'grow' }),
     iconButton('star', c.starred ? 'Remove star' : 'Star', async () => { await setStar([id], !c.starred); reload(); }, c.starred ? 'starred' : 'unstarred'),
     button('Edit', () => go(`#/c/${id}/edit`), { kind: 'primary', icon: 'edit' }),

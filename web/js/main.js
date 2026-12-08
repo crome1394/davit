@@ -10,7 +10,7 @@ import {
   back, remember,
 } from './app.js';
 import { showLogin } from './login.js';
-import { showDetail } from './detail.js';
+import { showDetail, stepContact } from './detail.js';
 import { showEditor, editorIsDirty } from './edit.js';
 import { showMerge, showTrash, importDialog } from './pages.js';
 import { showSettings, appOfTab } from './settings.js';
@@ -290,9 +290,13 @@ function restoreListPlace() {
   const st = history.state || {};
   mainEl.scrollTop = st.listScroll || 0;
   const rows = [...mainEl.querySelectorAll('.row[data-id]')];
-  const r = Number.isInteger(st.listRow) ? rows[st.listRow] : null;
+  let r = Number.isInteger(st.listRow) ? rows[st.listRow] : null;
+  // After stepping through contacts with previous and next, land on the
+  // last one seen (in the full list, if it is also starred).
+  const seen = state.lastViewed;
+  if (seen && (!r || Number(r.dataset.id) !== seen)) r = rows.filter((x) => Number(x.dataset.id) === seen).pop() || r;
   if (!r) return;
-  cursor = st.listRow;
+  cursor = rows.indexOf(r);
   r.focus({ preventScroll: true });
   const box = r.getBoundingClientRect(), view = mainEl.getBoundingClientRect();
   if (box.top < view.top + 48 || box.bottom > view.bottom) r.scrollIntoView({ block: 'center' });
@@ -439,6 +443,8 @@ function renderList() {
     const split = !state.query && !route.label && !route.starred;
     const stars = split ? list.filter((c) => c.starred) : [];
     shown = split ? [...stars, ...list] : list;
+    // The contact page's previous and next follow this order, each once.
+    state.order = [...new Set(shown.map((c) => c.id))];
     let i = 0;
     if (stars.length) {
       add(body, h('div', { class: 'section' }, `Starred (${stars.length})`));
@@ -524,7 +530,7 @@ function shortcutsDialog() {
     dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, calendarKeys.map(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)])), actions: [{ label: 'Close' }] });
     return;
   }
-  const keys = [['/', 'Search'], ['c', 'Create contact'], ['j / k', 'Next / previous contact'], ['Enter', 'Open contact'],
+  const keys = [['/', 'Search'], ['c', 'Create contact'], ['j / k', 'Next / previous contact (also ← → on a contact\'s page)'], ['Enter', 'Open contact'],
     ['x', 'Select contact'], ['s', 'Star contact'], ['e', 'Edit contact'], ['#', 'Delete'], ['Esc', 'Back, or clear selection'], ['?', 'This list']];
   dialog({ title: 'Keyboard shortcuts', body: h('dl', { class: 'keys' }, keys.map(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)])), actions: [{ label: 'Close' }] });
 }
@@ -574,8 +580,12 @@ function onKey(ev) {
     case '/': ev.preventDefault(); searchEl.focus(); searchEl.select(); break;
     case 'c': newContact(); break;
     case '?': shortcutsDialog(); break;
-    case 'j': if (route.name === 'list') moveCursor(1); break;
-    case 'k': if (route.name === 'list') moveCursor(-1); break;
+    case 'j': case 'ArrowRight':
+      if (route.name === 'list' && ev.key === 'j') moveCursor(1); else if (route.name === 'detail') stepContact(1);
+      break;
+    case 'k': case 'ArrowLeft':
+      if (route.name === 'list' && ev.key === 'k') moveCursor(-1); else if (route.name === 'detail') stepContact(-1);
+      break;
     case 'x': case 'X':
       if (focused) { cursor = [...mainEl.querySelectorAll('.row[data-id]')].indexOf(focused); selectAtCursor(ev.shiftKey); }
       break;
