@@ -26,7 +26,7 @@ function pictureIn(data) {
   return item ? item.getAsFile() : null;
 }
 
-const TYPES = {
+export const TYPES = {
   emails: [['', 'No label'], ['home', 'Home'], ['work', 'Work'], ['other', 'Other']],
   phones: [['mobile', 'Mobile'], ['home', 'Home'], ['work', 'Work'], ['main', 'Main'], ['work fax', 'Work fax'], ['home fax', 'Home fax'], ['pager', 'Pager'], ['other', 'Other'], ['', 'No label']],
   addresses: [['home', 'Home'], ['work', 'Work'], ['other', 'Other'], ['', 'No label']],
@@ -42,7 +42,7 @@ const BLANK = {
   notes: '', labels: [], starred: false,
 };
 
-function input(obj, key, label, opts = {}) {
+export function input(obj, key, label, opts = {}) {
   const el = h('input', {
     class: 'input', value: obj[key] || '', placeholder: label, 'aria-label': label, autocomplete: 'off',
     type: opts.type || 'text', inputMode: opts.inputMode, spellcheck: opts.spellcheck ?? false,
@@ -52,7 +52,7 @@ function input(obj, key, label, opts = {}) {
 }
 
 /** The label chooser beside an entry: a list of kinds, or free text. */
-function typePicker(item, options, allowCustom = true) {
+export function typePicker(item, options, allowCustom = true) {
   const known = options.some(([v]) => v === item.type);
   const opts = [...options];
   if (!known && item.type && item.type !== 'custom') opts.push([item.type, capital(item.type)]);
@@ -72,7 +72,7 @@ function typePicker(item, options, allowCustom = true) {
   return [select, custom];
 }
 
-function dateInput(item) {
+export function dateInput(item) {
   const m = /^(\d{4}|-)-(\d{2})-(\d{2})$/.exec(item.value || '');
   if (item.value && !m) {
     // Written by another app in a form Davit does not take apart.
@@ -93,7 +93,7 @@ function dateInput(item) {
   return h('div', { class: 'date-parts' }, month, day, year);
 }
 
-function addressInputs(a) {
+export function addressInputs(a) {
   return h('div', { class: 'addr' },
     input(a, 'street', 'Street address'), input(a, 'ext', 'Apartment, suite, etc.'),
     h('div', { class: 'pair' }, input(a, 'city', 'City'), input(a, 'region', 'State or province')),

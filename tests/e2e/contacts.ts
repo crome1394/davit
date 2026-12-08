@@ -21,7 +21,8 @@ const p = await browser.newPage();
 p.on("pageerror", (e) => { console.log("PAGEERROR:", e.message); failed++; });
 p.on("console", (m) => {
   const t = m.text();
-  if ((m.type() === "error" || m.type() === "warning") && !t.includes("401")) { console.log("CONSOLE:", t); failed++; }
+  // 401 before sign-in, and the 409 the stale-page check provokes on purpose.
+  if ((m.type() === "error" || m.type() === "warning") && !t.includes("401") && !t.includes("409")) { console.log("CONSOLE:", t); failed++; }
 });
 const text = (sel: string) => p.$eval(sel, (e) => e.textContent || "");
 const clickText = async (sel: string, t: string) => {
@@ -368,6 +369,130 @@ await sleep(300);
   await clickText(".menu-item", "Show empty fields");
   await sleep(600);
   check("and shown again", (await empties()).includes("Middle name"));
+}
+
+// ---- double-click a value on the contact page to edit it there
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await clickText(".row[data-id] .name-text", "Grace Hopper");
+  await p.waitForSelector(".hero");
+  await sleep(300);
+  const hash = await p.evaluate(() => location.hash);
+  const id = hash.split("/")[2];
+  const card = () => p.evaluate(async (id) => (await (await fetch(`/api/contacts/${id}`)).json()), id);
+  const before = await card();
+  const val = (key: string) => p.$eval(`.frow[data-field="${key}"] .field-value`, (e) => e.textContent);
+  const dbl = async (key: string, nth = 0) => {
+    const rows = await p.$$(`.frow[data-field="${key}"] .field-value`);
+    await rows[nth].click({ count: 2 });
+    await sleep(200);
+  };
+
+  // An empty field: double-click, type, Enter.
+  await dbl("middle");
+  check("double-click opens the field for editing", !!(await p.$('.frow.editing[data-field="middle"] input')));
+  await p.keyboard.type("Brewster");
+  await p.keyboard.press("Enter");
+  await sleep(800);
+  check("Enter saves it", (await val("middle")) === "Brewster");
+  check("still on the contact, not the editor", (await p.evaluate(() => location.hash)) === hash);
+  const after = await card();
+  // The display name follows the name parts, as it does in the editor.
+  check("the save changed only that field (and the display name)", after.contact.middle === "Brewster" && after.contact.fullName === "Grace Brewster Hopper" &&
+    JSON.stringify({ ...after.contact, middle: "", fullName: "" }) === JSON.stringify({ ...before.contact, middle: "", fullName: "" }));
+  // Selecting text inside the open field leaves it open.
+  await dbl("prefix");
+  await p.keyboard.type("Rear Admiral");
+  await (await p.$('.frow.editing input'))!.click({ count: 3 });
+  await sleep(200);
+  check("a triple-click inside the open field keeps it open", !!(await p.$('.frow.editing[data-field="prefix"] input')));
+  await p.keyboard.press("Escape");
+  await sleep(300);
+
+  // Escape puts a field back.
+  await dbl("given");
+  await p.keyboard.type("XXX");
+  await p.keyboard.press("Escape");
+  await sleep(500);
+  check("Escape cancels", (await val("given")) === "Grace" && (await card()).contact.given === "Grace");
+  check("Escape in a field does not leave the page", (await p.evaluate(() => location.hash)) === hash);
+
+  // Clicking elsewhere saves.
+  await dbl("department");
+  await p.keyboard.type("Navy");
+  await p.click(".hero h1");
+  await sleep(800);
+  check("leaving the field saves it", (await val("department")) === "Navy" && (await card()).contact.department === "Navy");
+
+  // An email: change its value and keep its type.
+  const emailBefore = (await card()).contact.emails[0];
+  await dbl("emails");
+  const emailInput = await p.$('.frow.editing input[type="email"]');
+  await emailInput!.click({ count: 3 });
+  await p.keyboard.type("grace@navy.example");
+  await p.keyboard.press("Enter");
+  await sleep(800);
+  const em = (await card()).contact.emails[0];
+  check("an email is edited in place, its label kept", em.value === "grace@navy.example" && em.type === emailBefore.type, JSON.stringify(em));
+
+  // Add another phone with the + button.
+  const phones = (await card()).contact.phones.length;
+  await p.hover('.frow[data-field="phones"]');
+  await p.click('.frow[data-field="phones"] .icon-btn[title="Add another phone"]');
+  await sleep(200);
+  await p.keyboard.type("+1 555 0999");
+  await p.keyboard.press("Enter");
+  await sleep(800);
+  check("+ adds another phone", (await card()).contact.phones.length === phones + 1 && (await card()).contact.phones.at(-1).value === "+1 555 0999");
+
+  // Clearing an entry removes it.
+  const rows = await p.$$('.frow[data-field="phones"] .field-value');
+  await rows[rows.length - 1].click({ count: 2 });
+  await sleep(200);
+  await p.keyboard.down("Control"); await p.keyboard.press("a"); await p.keyboard.up("Control");
+  await p.keyboard.press("Backspace");
+  await p.keyboard.press("Enter");
+  await sleep(800);
+  check("clearing an entry removes it", (await card()).contact.phones.length === phones);
+
+
+  // A change made elsewhere is not overwritten.
+  await dbl("suffix");
+  await p.keyboard.type("PhD");
+  await p.evaluate(async (id) => {
+    const r = await (await fetch(`/api/contacts/${id}`)).json();
+    r.contact.nickname = "Amazing Grace";
+    await fetch(`/api/contacts/${id}`, { method: "PUT", headers: { "X-Davit": "1", "Content-Type": "application/json" }, body: JSON.stringify({ etag: r.etag, contact: r.contact }) });
+  }, id);
+  await p.keyboard.press("Enter");
+  await sleep(1000);
+  check("a stale page is told the contact changed elsewhere", (await p.$eval("dialog[open] h2", (e) => e.textContent).catch(() => "")) === "This contact changed elsewhere");
+  await clickText("dialog[open] .btn", "OK");
+  await sleep(600);
+  const final = await card();
+  check("and the other change is kept", final.contact.nickname === "Amazing Grace" && final.contact.suffix === "", JSON.stringify([final.contact.nickname, final.contact.suffix]));
+  check("the page shows the current version", (await val("nickname")) === "Amazing Grace");
+  await shot("inline-edit");
+}
+
+// ---- links on the contact page: one click follows, a double-click edits
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await clickText(".row[data-id] .name-text", "Ada Lovelace");
+  await p.waitForSelector('.frow[data-field="urls"] a');
+  await p.evaluate(() => { (window as any).opened = []; window.open = ((u: string) => { (window as any).opened.push(u); return null; }) as any; });
+  const opened = () => p.evaluate(() => (window as any).opened as string[]);
+  await p.click('.frow[data-field="urls"] a');
+  await sleep(600);
+  check("a single click on a website opens it", JSON.stringify(await opened()) === JSON.stringify(["https://example.com/ada"]), JSON.stringify(await opened()));
+  await p.click('.frow[data-field="urls"] a', { count: 2 });
+  await sleep(600);
+  check("a double-click edits it instead", !!(await p.$('.frow.editing[data-field="urls"] input')) && (await opened()).length === 1, JSON.stringify(await opened()));
+  await shot("inline-edit-open");
+  await p.keyboard.press("Escape");
+  await sleep(300);
 }
 
 console.log(failed ? `${failed} FAILED` : "ALL OK");

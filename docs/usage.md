@@ -34,6 +34,15 @@ that are empty, so it is plain what is missing. **Hide empty fields** in
 the ⋮ menu shows only what is filled in (the choice is kept with your
 account).
 
+Double-click a value (or click its pencil) to change it right there: the
+field turns into the editor's inputs. **Enter** or clicking elsewhere
+saves, **Esc** puts it back; notes save with **Ctrl+Enter**. Double-click
+an empty field to fill it in, and use **+** beside a phone, email or
+other list to add another. Clearing an entry removes it. A single click on
+an email address, phone number or website still opens it. If a phone
+changed the contact since the page was loaded, Davit says so, shows the
+current version and saves nothing.
+
 ## Editing
 
 **Create contact** or **Edit** opens the editor. Add as many phones,

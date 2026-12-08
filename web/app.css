@@ -1068,3 +1068,17 @@ button.cal-dot { width: 22px; height: 22px; border: 2px solid var(--surface); bo
   .frow .field-label { grid-column: 1 / -1; font-size: .8rem; }
   .frow .field-label:empty { display: none; }
 }
+/* Editing one field in place */
+.frow.editable .field-value { cursor: text; }
+.frow.editing { background: var(--accent-soft); }
+.frow.editing .field-acts { display: none; }
+.frow.saving .inline-hint { visibility: hidden; }
+.frow.saving { opacity: .6; }
+.inline-edit { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.inline-edit > .input { flex: 1 1 180px; min-width: 0; }
+.inline-edit > .input.type { flex: 0 0 140px; }
+.inline-edit > .input.custom-label { flex: 0 1 140px; }
+.inline-edit > textarea.input { flex-basis: 100%; }
+.inline-edit > .addr, .inline-edit > .date-parts { flex: 1 1 100%; display: grid; gap: 8px; }
+.inline-edit > .date-parts { grid-template-columns: 1.4fr .8fr 1.2fr; }
+.inline-hint { flex-basis: 100%; font-size: .78rem; }

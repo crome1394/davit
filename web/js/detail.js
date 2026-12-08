@@ -1,6 +1,7 @@
 // One contact, read-only: the page you land on from the list.
 
-import { get, post } from './api.js';
+import { get, post, put } from './api.js';
+import { TYPES, input, typePicker, dateInput, addressInputs } from './edit.js';
 import { h, add, clear, icon, iconButton, button, menu, showError, avatar, when, prettyDate, capital, dialog, download, toast, copyText } from './dom.js';
 import { state, go, back, removeContacts, setStar, labelMenu, moveContacts, loadContacts, emptyState, setMe, setting, saveSettings } from './app.js';
 
@@ -60,41 +61,209 @@ const SECTIONS = [
   ] },
 ];
 
-/** One row of the page: field name, value (or a dash), copy button. */
-function fieldRow(f, label, value, note, copy) {
-  const empty = value === null;
-  return h('div', { class: 'frow' + (empty ? ' blank' : ''), 'data-field': f.key },
-    h('div', { class: 'field-label' }, label ? [f.icon ? icon(f.icon) : h('span', { class: 'icon' }), h('span', {}, label)] : null),
-    h('div', { class: 'field-value' }, empty ? h('span', { class: 'dash' }, '—') : value, note ? h('span', { class: 'detail-note' }, ` · ${note}`) : null),
-    h('div', { class: 'field-acts' }, copy ? iconButton('copy', 'Copy', () => copyText(copy), 'hover-only') : null));
+// ------------------------------------------------------ editing in place
+//
+// Double-clicking a value (or its pencil) turns that one field into the
+// editor's inputs. Enter or leaving the field saves the whole contact
+// through the same PUT the editor uses, with the ETag it was loaded with,
+// so the server changes only that field and never overwrites a newer
+// version; Escape puts it back.
+
+const BLANKS = {
+  emails: () => ({ type: '', label: '', value: '' }),
+  phones: () => ({ type: 'mobile', label: '', value: '' }),
+  addresses: () => ({ type: 'home', label: '', street: '', ext: '', pobox: '', city: '', region: '', postcode: '', country: '' }),
+  urls: () => ({ type: '', label: '', value: '' }),
+  ims: () => ({ type: 'xmpp', label: '', value: '' }),
+  dates: (m) => ({ type: m.dates.some((d) => d.type === 'birthday') ? 'anniversary' : 'birthday', label: '', value: '' }),
+  related: () => ({ type: 'spouse', label: '', value: '' }),
+  custom: () => ({ type: '', label: '', value: '' }),
+};
+
+/** The inputs for one field of `model`; `item` for an entry of a list. */
+function inputsFor(f, model, item) {
+  switch (f.key) {
+    case 'emails': return [typePicker(item, TYPES.emails), input(item, 'value', 'Email', { type: 'email', inputMode: 'email' })];
+    case 'phones': return [typePicker(item, TYPES.phones), input(item, 'value', 'Phone', { type: 'tel', inputMode: 'tel' })];
+    case 'urls': return [typePicker(item, TYPES.urls), input(item, 'value', 'Website', { inputMode: 'url' })];
+    case 'related': return [typePicker(item, TYPES.related), input(item, 'value', 'Name')];
+    case 'ims': return [typePicker(item, TYPES.ims, false), input(item, 'value', 'Address or user name')];
+    case 'addresses': return [typePicker(item, TYPES.addresses), addressInputs(item)];
+    case 'dates': return [typePicker(item, TYPES.dates), dateInput(item)];
+    case 'custom': return [input(item, 'label', 'Field name'), input(item, 'value', 'Value')];
+    case 'notes': {
+      const t = h('textarea', { class: 'input', rows: 4, placeholder: 'Notes', 'aria-label': 'Notes', value: model.notes, oninput: () => { model.notes = t.value; } });
+      return [t];
+    }
+    default: return [input(model, f.key, f.label)];
+  }
 }
 
-function sectionCard(sec, c, showEmpty) {
+const isEmptyItem = (key, item) => (key === 'addresses'
+  ? !['street', 'ext', 'pobox', 'city', 'region', 'postcode', 'country'].some((k) => (item[k] || '').trim())
+  : !(item.value || '').trim());
+
+/** One row of the page: field name, value (or a dash), its buttons. */
+function fieldRow(f, label, value, note, { copy = null, edit = null, more = null } = {}) {
+  const empty = value === null;
+  const shown = h('div', { class: 'field-value' }, empty ? h('span', { class: 'dash' }, '—') : value, note ? h('span', { class: 'detail-note' }, ` · ${note}`) : null);
+  if (edit) {
+    // A link still opens on a single click, a moment later, so that a
+    // double-click can edit it instead.
+    let timer = 0;
+    // Clicks inside the open field are the inputs' own (selecting text).
+    const inEditor = (ev) => !!ev.target.closest('.inline-edit');
+    shown.addEventListener('click', (ev) => {
+      if (inEditor(ev)) return;
+      const a = ev.target.closest('a');
+      if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
+      ev.preventDefault();
+      clearTimeout(timer);
+      if (ev.detail > 1) return;
+      timer = setTimeout(() => { if (a.target === '_blank') window.open(a.href, '_blank', 'noopener'); else location.href = a.href; }, 300);
+    });
+    shown.addEventListener('dblclick', (ev) => {
+      if (inEditor(ev)) return;
+      clearTimeout(timer);
+      ev.preventDefault();
+      getSelection()?.removeAllRanges();
+      edit(row);
+    });
+    shown.title = empty ? `Double-click to add ${f.label.toLowerCase()}` : 'Double-click to edit';
+  }
+  const row = h('div', { class: 'frow' + (empty ? ' blank' : '') + (edit ? ' editable' : ''), 'data-field': f.key },
+    h('div', { class: 'field-label' }, label ? [f.icon ? icon(f.icon) : h('span', { class: 'icon' }), h('span', {}, label)] : null),
+    shown,
+    h('div', { class: 'field-acts' },
+      copy ? iconButton('copy', 'Copy', () => copyText(copy), 'hover-only') : null,
+      edit ? iconButton(empty ? 'plus' : 'edit', `${empty ? 'Add' : 'Edit'} ${f.label.toLowerCase()}`, () => edit(row), 'hover-only') : null,
+      more ? iconButton('plus', `Add another ${f.label.toLowerCase()}`, () => more(row), 'hover-only') : null));
+  return row;
+}
+
+function sectionCard(sec, c, showEmpty, startEdit) {
   const rows = [];
   for (const f of sec.fields) {
     if (f.list) {
       const items = c[f.key];
-      items.forEach((item, i) => rows.push(fieldRow(f, i ? '' : f.label, f.show(item), f.note ? f.note(item) : typeLabel(item), f.copy && f.copy(item))));
-      if (!items.length && showEmpty) rows.push(fieldRow(f, f.label, null));
+      items.forEach((item, i) => rows.push(fieldRow(f, i ? '' : f.label, f.show(item), f.note ? f.note(item) : typeLabel(item), {
+        copy: f.copy && f.copy(item),
+        edit: (row) => startEdit(row, f, i),
+        more: i === items.length - 1 ? (row) => startEdit(row, f, null, true) : null,
+      })));
+      if (!items.length && showEmpty) rows.push(fieldRow(f, f.label, null, null, { edit: (row) => startEdit(row, f, null) }));
     } else {
       const v = (c[f.key] || '').trim();
-      if (v) rows.push(fieldRow(f, f.label, f.show ? f.show(c[f.key]) : c[f.key]));
-      else if (showEmpty) rows.push(fieldRow(f, f.label, null));
+      const edit = (row) => startEdit(row, f, null);
+      if (v) rows.push(fieldRow(f, f.label, f.show ? f.show(c[f.key]) : c[f.key], null, { edit }));
+      else if (showEmpty) rows.push(fieldRow(f, f.label, null, null, { edit }));
     }
   }
   return rows.length ? h('section', { class: 'card fields' }, h('h2', {}, sec.title), rows) : null;
 }
 
+let renderToken = 0; // the latest contact page asked for; older loads give way
+
 export async function showDetail(main, id) {
+  const token = ++renderToken;
   add(clear(main), h('p', { class: 'loading' }, 'Loading…'));
   let data;
   try {
     data = await get(`/contacts/${id}`);
   } catch (e) {
+    if (token !== renderToken) return;
     add(clear(main), emptyState('user', 'Contact not found', e.status === 404 ? 'It may have been deleted. Look in the trash.' : e.message,
       button('Back to contacts', () => go('#/'), { kind: 'primary' })));
     return;
   }
+  if (token !== renderToken) return;
+  renderDetail(main, id, data);
+}
+
+function renderDetail(main, id, data) {
+  const here = () => location.hash === `#/c/${id}`;
+  let editing = null; // the open field: { row, done }
+  let busy = false;
+
+  // Opens one field for editing. `index` is the entry of a list field, or
+  // null to add one; `below` adds it as a new row under `row`.
+  function startEdit(row, f, index, below = false) {
+    if (busy) return;
+    if (editing) { editing.done(true); return; }
+    const model = structuredClone(data.contact);
+    delete model.other;
+    delete model.hasPhoto;
+    const before = JSON.stringify(model);
+    let item = null;
+    if (f.list) {
+      if (index === null) { item = BLANKS[f.key](model); model[f.key].push(item); } else item = model[f.key][index];
+    }
+    const box = h('div', { class: 'inline-edit' + (f.key === 'addresses' || f.key === 'dates' ? ' tall' : '') }, inputsFor(f, model, item),
+      h('span', { class: 'hint inline-hint' }, f.key === 'notes' ? 'Ctrl+Enter to save · Esc to cancel' : 'Enter to save · Esc to cancel'));
+    const target = below ? fieldRow(f, '', null) : row;
+    if (below) row.after(target);
+    const value = target.querySelector('.field-value');
+    const kept = [...value.childNodes];
+    value.replaceChildren(box);
+    target.classList.add('editing');
+
+    const close = () => {
+      if (below) target.remove();
+      else { value.replaceChildren(...kept); target.classList.remove('editing'); }
+      editing = null;
+    };
+    const done = async (save) => {
+      if (busy) return;
+      if (!save) { close(); return; }
+      if (f.list && isEmptyItem(f.key, item)) model[f.key].splice(model[f.key].indexOf(item), 1);
+      if (JSON.stringify(model) === before) { close(); return; }
+      if (f.key === 'custom' && item && item.value.trim() && !item.label.trim()) { showError(new Error('Give the custom field a name.')); return; }
+      const bad = box.querySelector('input[type=email]:invalid');
+      if (bad) { bad.focus(); showError(new Error('That email address does not look right.')); return; }
+      busy = true;
+      target.classList.add('saving');
+      try {
+        const res = await put(`/contacts/${id}`, { etag: data.etag, contact: model });
+        editing = null;
+        loadContacts({ quiet: true });
+        toast('Saved.', { ms: 2000 });
+        if (here()) {
+          const scroll = main.scrollTop;
+          renderDetail(main, id, res);
+          main.scrollTop = scroll;
+        }
+      } catch (e) {
+        busy = false;
+        target.classList.remove('saving');
+        if (e.data && e.data.conflict) {
+          close();
+          dialog({
+            title: 'This contact changed elsewhere',
+            body: h('p', {}, 'A phone or another browser changed this contact after this page was loaded, so saving would undo that change. The page now shows the current version; your change here is not saved.'),
+            actions: [{ label: 'OK', kind: 'primary' }],
+          });
+          if (here()) showDetail(main, id);
+        } else {
+          // The field stays open so the change can be corrected.
+          if (f.list && !model[f.key].includes(item)) model[f.key].push(item);
+          showError(e);
+        }
+      }
+    };
+    editing = { row: target, done };
+    box.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(false); }
+      else if (ev.key === 'Enter' && (ev.target.tagName !== 'TEXTAREA' || ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); done(true); }
+    });
+    // Leaving the field saves it; moving between its own inputs does not.
+    box.addEventListener('focusout', () => setTimeout(() => {
+      if (editing && editing.row === target && !box.contains(document.activeElement) && document.contains(box) && !document.querySelector('dialog[open]')) done(true);
+    }, 0));
+    const fields = [...box.querySelectorAll('input:not([hidden]), textarea, select')];
+    const first = f.key === 'addresses' || f.key === 'dates' || f.key === 'custom' || !f.list ? fields.find((x) => x.tagName !== 'SELECT') : fields[fields.length - 1];
+    (first || fields[0])?.focus();
+  }
+
   const c = data.contact;
   const summary = state.contacts.find((x) => x.id === id) || { id, name: c.fullName, etag: data.etag, hasPhoto: c.hasPhoto, starred: c.starred };
   const name = c.fullName || summary.name || '(No name)';
@@ -138,7 +307,7 @@ export async function showDetail(main, id) {
         c.labels.map((l) => h('a', { class: 'chip', href: `#/label/${encodeURIComponent(l)}` }, l)),
         h('button', { class: 'chip add', type: 'button', onclick: (ev) => labelMenu(ev.currentTarget, [id], reload) }, icon('label'), c.labels.length ? 'Edit labels' : 'Add label'))));
 
-  const cards = SECTIONS.map((sec) => sectionCard(sec, c, showEmpty));
+  const cards = SECTIONS.map((sec) => sectionCard(sec, c, showEmpty, startEdit));
   if (!cards.some(Boolean)) cards.push(h('section', { class: 'card' }, h('p', { class: 'hint' }, 'No details yet. Choose Edit to add some, or show empty fields from the ⋮ menu.')));
 
   const foot = h('p', { class: 'detail-foot' }, `Last changed ${when(data.modified)}`);

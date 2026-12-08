@@ -8,6 +8,10 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- Double-click a value on a contact's page to edit it in place, without
+  opening the editor; Enter or clicking elsewhere saves, Escape cancels.
+  Empty fields can be filled in the same way, and **+** adds another phone,
+  email and so on. Saving checks the contact has not changed elsewhere.
 - A contact's page lists every field, empty ones too (shown with a dash),
   in sections: contact details, name, work, personal and more. The ⋮ menu
   can hide the empty ones.
