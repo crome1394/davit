@@ -6,6 +6,11 @@ All notable changes to Davit. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A picture can be pasted into the contact editor (Ctrl+V) or dropped on
+  the photo to set it. Text pasted into a field stays text.
+
 ### Fixed
 
 - Editing a contact that has a display name but no separate first and last

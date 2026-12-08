@@ -185,6 +185,43 @@ await sleep(300);
   await sleep(200);
 }
 
+// ---- a pasted picture becomes the photo; pasted text stays text
+{
+  await p.goto(`${BASE}/#/`);
+  await p.waitForSelector(".row[data-id]");
+  await p.keyboard.press("c");
+  await p.waitForSelector(".editor");
+  await p.type('input[placeholder="First name"]', "Pasty");
+  // Paste a picture with the focus outside any field, as Ctrl+V does.
+  const paste = (target: string, withText: boolean) => p.evaluate(async (target, withText) => {
+    const c = document.createElement("canvas");
+    c.width = 400; c.height = 300;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#36c"; g.fillRect(0, 0, 400, 300);
+    const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), "image/png"));
+    const dt = new DataTransfer();
+    if (withText) dt.setData("text/plain", "some text");
+    dt.items.add(new File([blob], "pasted.png", { type: "image/png" }));
+    const el = target ? document.querySelector(target)! : document.body;
+    const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  }, target, withText);
+  check("the editor offers pasting a picture", (await text(".photo-edit")).includes("Paste or drop a picture"));
+  const tookText = await paste('input[placeholder="Last name"]', true);
+  await sleep(300);
+  check("pasting text with a picture into a field leaves the photo alone", !tookText && !(await p.$(".photo-edit img")));
+  const took = await paste("", false);
+  await sleep(500);
+  check("a pasted picture is taken", took && !!(await p.$(".photo-edit img")));
+  await clickText(".detail-head .btn", "Save");
+  await p.waitForSelector(".hero");
+  await sleep(600);
+  check("the pasted picture is saved as the photo, cropped square", await p.$eval(".hero .avatar img", (i) => (i as HTMLImageElement).naturalWidth === 300));
+  // Pasting on any other page does nothing.
+  check("pasting outside the editor is ignored", !(await paste("", false)));
+}
+
 console.log(failed ? `${failed} FAILED` : "ALL OK");
 await browser.close();
 if (failed) Deno.exit(1);

@@ -27,7 +27,9 @@ custom fields as you need. Each has a label (Home, Work, …) or **Custom…**
 for your own. The arrow beside the name shows prefix, middle name, suffix,
 nickname and phonetic names. A birthday may leave the year out.
 
-Click the picture to add a photo; it is cropped square and scaled down.
+Click the picture to add a photo, paste one (Ctrl+V, copied from another app
+or a web page) or drop an image file on it. It is cropped square and scaled
+down.
 
 Save with the button or Ctrl+Enter. If the contact was changed on a phone
 while you were editing, Davit tells you instead of overwriting it.

@@ -15,6 +15,17 @@ window.addEventListener('beforeunload', (ev) => {
   if (dirtyCheck()) ev.preventDefault();
 });
 
+// A picture pasted anywhere on the editor becomes the contact's photo.
+let onPaste = null;
+document.addEventListener('paste', (ev) => { if (onPaste) onPaste(ev); });
+
+/** The first picture in a paste or a drop, if there is one. */
+function pictureIn(data) {
+  if (!data) return null;
+  const item = [...data.items].find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+  return item ? item.getAsFile() : null;
+}
+
 const TYPES = {
   emails: [['', 'No label'], ['home', 'Home'], ['work', 'Work'], ['other', 'Other']],
   phones: [['mobile', 'Mobile'], ['home', 'Home'], ['work', 'Work'], ['main', 'Main'], ['work fax', 'Work fax'], ['home fax', 'Home fax'], ['pager', 'Pager'], ['other', 'Other'], ['', 'No label']],
@@ -151,17 +162,42 @@ export async function showEditor(main, id) {
   // ---- photo
   const hasPhoto = () => (photo || (data && data.contact.hasPhoto && !removePhoto));
   const photoBox = h('div', { class: 'photo-edit' });
+  const usePicture = async (blob) => {
+    try {
+      photo = await squareJpeg(blob);
+      removePhoto = false;
+      drawPhoto();
+    } catch { showError(new Error('That file is not a picture Davit can read.')); }
+  };
   const file = h('input', {
     type: 'file', accept: 'image/*', hidden: true,
     onchange: async () => {
-      if (!file.files[0]) return;
-      try {
-        photo = await squareJpeg(file.files[0]);
-        removePhoto = false;
-        drawPhoto();
-      } catch { showError(new Error('That file is not a picture Davit can read.')); }
+      if (file.files[0]) await usePicture(file.files[0]);
       file.value = '';
     },
+  });
+  // Text pasted into a field stays text; any other paste with a picture in
+  // it sets the photo.
+  onPaste = (ev) => {
+    if (!main.contains(photoBox)) { onPaste = null; return; }
+    const pic = pictureIn(ev.clipboardData);
+    if (!pic) return;
+    const t = ev.target;
+    const inField = t instanceof HTMLElement && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type !== 'file'));
+    if (inField && ev.clipboardData.types.includes('text/plain')) return;
+    ev.preventDefault();
+    usePicture(pic);
+  };
+  photoBox.addEventListener('dragover', (ev) => {
+    if ([...ev.dataTransfer.items].some((i) => i.kind === 'file')) { ev.preventDefault(); photoBox.classList.add('drop'); }
+  });
+  photoBox.addEventListener('dragleave', () => photoBox.classList.remove('drop'));
+  photoBox.addEventListener('drop', (ev) => {
+    photoBox.classList.remove('drop');
+    const pic = pictureIn(ev.dataTransfer);
+    if (!pic) return;
+    ev.preventDefault();
+    usePicture(pic);
   });
   function drawPhoto() {
     const name = [model.given, model.family].filter(Boolean).join(' ') || model.company || '?';
@@ -169,8 +205,8 @@ export async function showEditor(main, id) {
       ? h('span', { class: 'avatar huge' }, h('img', { src: URL.createObjectURL(photo), alt: '' }))
       : avatar({ id, name, etag: data ? data.etag : '', hasPhoto: hasPhoto() }, 'huge');
     add(clear(photoBox), 
-      h('button', { type: 'button', class: 'photo-btn', title: hasPhoto() ? 'Change photo' : 'Add photo', onclick: () => file.click() }, pic, h('span', { class: 'photo-hint' }, icon(hasPhoto() ? 'edit' : 'plus'))),
-      hasPhoto() ? button('Remove photo', () => { photo = null; removePhoto = true; drawPhoto(); }, { kind: 'text' }) : null, file);
+      h('button', { type: 'button', class: 'photo-btn', title: `${hasPhoto() ? 'Change photo' : 'Add photo'} (or paste or drop a picture)`, onclick: () => file.click() }, pic, h('span', { class: 'photo-hint' }, icon(hasPhoto() ? 'edit' : 'plus'))),
+      hasPhoto() ? button('Remove photo', () => { photo = null; removePhoto = true; drawPhoto(); }, { kind: 'text' }) : h('span', { class: 'hint photo-paste' }, 'Paste or drop a picture'), file);
   }
   drawPhoto();
 
