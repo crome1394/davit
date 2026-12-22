@@ -12,6 +12,7 @@ things on one port:
 |---|---|---|
 | `/dav/…`, `/.well-known/carddav` | CardDAV for sync clients | HTTP Basic with a sync password |
 | `/api/…` | JSON API for the web UI | Session cookie |
+| `/api/dashboard…` | Read-only totals and lists for dashboards (`dash.rs`) | A dashboard key (`X-Api-Key`), or the session cookie |
 | everything else | The web UI's static files, embedded in the binary | none (the files hold no data) |
 
 TLS is not Davit's job: it expects a reverse proxy in front.
@@ -46,6 +47,7 @@ browser ────────┘                           └────►
 | `src/dav.rs` | The CardDAV protocol |
 | `src/xml.rs` | Reading WebDAV request XML; escaping for responses |
 | `src/api.rs` | The web UI's JSON API |
+| `src/dash.rs` | The dashboard API: dashboard keys (made, listed, revoked by their account) and the read-only totals, today's events, coming events and birthdays they read |
 | `src/auth.rs` | Passwords, session tokens, sync passwords, TOTP, the wrong-guess limit |
 | `src/about.rs` | The Server tab: usage gauges, the library list (from `Cargo.lock`) and the advisories found at build time |
 | `src/serve.rs` | The accept loop: connection cap, header deadline, graceful stop |
@@ -96,6 +98,7 @@ SQLite, one file, WAL mode, `synchronous=FULL`. Schema version in
 | `users` | Account, Argon2id hash, TOTP secret, hashed recovery codes, UI settings (JSON) |
 | `sessions` | SHA-256 of each browser session token, expiry, last address |
 | `app_passwords` | SHA-256 of each sync password, label, last use |
+| `dashboard_keys` | SHA-256 of each dashboard key, label, the zone its days are counted in, last use. Its own table, so a dashboard key is never taken for a sync password |
 | `addressbooks` | Per user; `rev` counts every change (the sync revision) |
 | `cards` | The vCard text, its `href`, `uid`, `etag`, the `rev` it last changed at, and columns derived from the text for the list and search |
 | `tombstones` | `href` and `rev` of deleted cards, for incremental sync |

@@ -8,6 +8,12 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- A read-only dashboard API for Homepage and the like (docs/dashboard.md):
+  totals, today's events, what is coming up and birthdays, plus a status
+  that warns when the phone has stopped syncing or a backup is overdue.
+  Each account makes its own dashboard keys in **Settings → Dashboards**;
+  a key reads only those addresses, for its own account, and cannot sync,
+  sign in or change anything.
 - A map button after each address on a contact's page opens it in Google
   Maps in a new tab.
 - **Keep filters next time** (in the Labels menu, or the pin beside the

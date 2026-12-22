@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::contact;
 use crate::vcard;
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// Earlier versions of one card kept for the "History" list.
 const HISTORY_PER_CARD: i64 = 25;
@@ -243,6 +243,26 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             "BEGIN;
             ALTER TABLE cards ADD COLUMN extra TEXT NOT NULL DEFAULT '{}';
             PRAGMA user_version = 6;
+            COMMIT;",
+        )?;
+    }
+    if version < 7 {
+        // Read-only keys for dashboards (`dash`). Kept apart from sync
+        // passwords so that neither can ever be taken for the other.
+        conn.execute_batch(
+            "BEGIN;
+            CREATE TABLE dashboard_keys(
+                id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                timezone TEXT NOT NULL DEFAULT 'UTC',
+                created INTEGER NOT NULL,
+                last_used INTEGER,
+                last_ip TEXT NOT NULL DEFAULT '',
+                last_agent TEXT NOT NULL DEFAULT ''
+            );
+            PRAGMA user_version = 7;
             COMMIT;",
         )?;
     }
@@ -1465,7 +1485,7 @@ mod tests {
         put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
         // Put it back the way version 1 left it.
         conn.execute_batch(
-            "DROP TABLE mail_settings; DROP TABLE sub_events; DROP TABLE subscriptions; DROP TABLE event_history; DROP TABLE event_trash; DROP TABLE event_tombstones; DROP TABLE events; DROP TABLE calendars;
+            "DROP TABLE dashboard_keys; DROP TABLE mail_settings; DROP TABLE sub_events; DROP TABLE subscriptions; DROP TABLE event_history; DROP TABLE event_trash; DROP TABLE event_tombstones; DROP TABLE events; DROP TABLE calendars;
              ALTER TABLE users DROP COLUMN me_uid; ALTER TABLE cards DROP COLUMN extra; PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -1486,7 +1506,7 @@ mod tests {
         put_card(&conn, book, "b.vcf", &card("u2", "Bob"), "test").unwrap();
         let before = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
         let rev: i64 = conn.query_row("SELECT rev FROM addressbooks WHERE id = ?1", [book], |r| r.get(0)).unwrap();
-        conn.execute_batch("ALTER TABLE cards DROP COLUMN extra; DELETE FROM meta; PRAGMA user_version = 5;").unwrap();
+        conn.execute_batch("DROP TABLE dashboard_keys; ALTER TABLE cards DROP COLUMN extra; DELETE FROM meta; PRAGMA user_version = 5;").unwrap();
         migrate(&conn).unwrap();
         let after = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
         assert_eq!((after.vcard.as_str(), after.etag.as_str()), (text, before.etag.as_str()), "card text and ETag unchanged");
@@ -1500,6 +1520,23 @@ mod tests {
         assert_eq!(ada.extra["address"], serde_json::json!(["1 Main St, London, UK"]));
         let bob = list.iter().find(|c| c.name == "Bob").unwrap();
         assert_eq!(bob.extra, serde_json::json!({ "family": "Bob" }), "only what is filled in is listed");
+        migrate(&conn).unwrap();
+    }
+
+    #[test]
+    fn a_version_6_database_gains_dashboard_keys_without_touching_anything_else() {
+        let (conn, book) = setup();
+        put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
+        let user = user_by_name(&conn, "ada").unwrap().unwrap();
+        create_app_password(&conn, user.id, "phone", "hash").unwrap();
+        let before = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
+        conn.execute_batch("DROP TABLE dashboard_keys; PRAGMA user_version = 6;").unwrap();
+        migrate(&conn).unwrap();
+        let after = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
+        assert_eq!((after.vcard, after.etag), (before.vcard, before.etag), "the card is untouched");
+        assert_eq!(app_passwords(&conn, user.id).unwrap().len(), 1, "sync passwords are kept");
+        let keys: i64 = conn.query_row("SELECT COUNT(*) FROM dashboard_keys", [], |r| r.get(0)).unwrap();
+        assert_eq!(keys, 0);
         migrate(&conn).unwrap();
     }
 

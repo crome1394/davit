@@ -4,6 +4,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use base64::Engine as _;
+use chrono::Datelike as _;
 use davit::{App, State, auth, config::Config, db};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -1089,4 +1090,95 @@ async fn invitations_by_email() {
     assert_eq!(r["mailed"]["sent"], json!(1), "{r}");
     let answer = readable(&outbox.lock()[before]);
     assert!(answer.contains("Subject: Accepted: Review") && answer.contains("METHOD:REPLY") && answer.contains("PARTSTAT=ACCEPTED") && answer.contains("boss@example.com"), "{answer}");
+}
+
+// ------------------------------------------------------------ dashboards
+
+impl Server {
+    async fn with_key(&self, path: &str, key: &str) -> Reply {
+        self.send(Request::builder().uri(path).header("x-api-key", key).body(Body::empty()).unwrap()).await
+    }
+}
+
+#[tokio::test]
+async fn a_dashboard_key_reads_its_own_account_and_nothing_else() {
+    let s = server();
+    let cookie = s.login().await;
+    let made = s.api("POST", "/api/account/dashboard-keys", &cookie, json!({ "label": "Homepage", "timezone": "UTC" })).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let key = made.json()["key"].as_str().unwrap().to_string();
+    assert!(key.starts_with("davit_"));
+
+    // Something to count: two contacts (one a birthday tomorrow), an all-day
+    // event today and a meeting tomorrow.
+    let today = chrono::Utc::now().date_naive();
+    let tomorrow = today + chrono::Duration::days(1);
+    let bday = format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:bd\r\nFN:Ada Lovelace\r\nBDAY:1990-{}\r\nCATEGORIES:starred\r\nEND:VCARD\r\n", tomorrow.format("%m-%d"));
+    assert_eq!(s.dav("PUT", &format!("{BOOK}bd.vcf"), &[], &bday).await.status, StatusCode::CREATED);
+    assert_eq!(s.dav("PUT", &format!("{BOOK}a.vcf"), &[], CARD).await.status, StatusCode::CREATED);
+    let all_day = event("e1", "Holiday", &format!("DTSTART;VALUE=DATE:{}\r\n", today.format("%Y%m%d")));
+    assert_eq!(s.dav("PUT", &format!("{CAL}e1.ics"), &[], &all_day).await.status, StatusCode::CREATED);
+    let meeting = event("e2", "Dentist", &format!("DTSTART:{0}T100000Z\r\nDTEND:{0}T110000Z\r\n", tomorrow.format("%Y%m%d")));
+    assert_eq!(s.dav("PUT", &format!("{CAL}e2.ics"), &[], &meeting).await.status, StatusCode::CREATED);
+
+    let r = s.with_key("/api/dashboard", &key).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let d = r.json();
+    assert_eq!((d["contacts"].as_i64(), d["starred"].as_i64(), d["books"].as_i64()), (Some(2), Some(1), Some(1)), "{d}");
+    assert_eq!((d["events_today"].as_i64(), d["events_week"].as_i64(), d["birthdays_week"].as_i64()), (Some(1), Some(2), Some(1)), "{d}");
+    assert_eq!(d["next"], json!("Tomorrow 10:00 · Dentist"));
+    assert_eq!(d["next_birthday"], json!(format!("Ada Lovelace turns {} · Tomorrow", tomorrow.year() - 1990)));
+    assert_eq!(d["sync_clients"], json!(1));
+    assert!(d["status"].as_str().unwrap().starts_with("ok") || d["status"].as_str().unwrap().starts_with("warn"), "{d}");
+    assert_eq!(d["last_backup"], Value::Null, "server details are for administrators");
+
+    let today_list = s.with_key("/api/dashboard/today?idle=Nothing+today", &key).await.json();
+    assert_eq!(today_list["items"][0]["line"], json!("All day · Holiday"), "{today_list}");
+    let coming = s.with_key("/api/dashboard/upcoming?clock=12", &key).await.json();
+    assert_eq!(coming["items"][1]["label"], json!("Tomorrow 10:00 AM"), "{coming}");
+    let dates = s.with_key("/api/dashboard/birthdays?days=3", &key).await.json();
+    assert_eq!((dates["items"][0]["name"].as_str(), dates["items"][0]["in_days"].as_i64()), (Some("Ada Lovelace"), Some(1)), "{dates}");
+
+    // The same key as a bearer token works here, and nowhere else: not on
+    // the web API, not for sync, whichever way it is sent.
+    let bearer = |path: &str| Request::builder().uri(path).header(header::AUTHORIZATION, format!("Bearer {key}")).body(Body::empty()).unwrap();
+    assert_eq!(s.send(bearer("/api/dashboard")).await.status, StatusCode::OK);
+    assert_eq!(s.send(bearer("/api/session")).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.with_key("/api/account/dashboard-keys", &key).await.status, StatusCode::UNAUTHORIZED);
+    let book = s.api("GET", "/api/session", &cookie, Value::Null).await.json()["books"][0]["id"].as_i64().unwrap();
+    assert_eq!(s.with_key(&format!("/api/books/{book}/contacts"), &key).await.status, StatusCode::UNAUTHORIZED);
+    let basic = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("ada:{key}")));
+    let r = s.send(Request::builder().method("PROPFIND").uri(BOOK).header(header::AUTHORIZATION, basic).body(Body::empty()).unwrap()).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "a dashboard key is not a sync password");
+    assert_eq!(s.send(Request::builder().method("PROPFIND").uri(BOOK).header(header::AUTHORIZATION, format!("Bearer {key}")).body(Body::empty()).unwrap()).await.status, StatusCode::UNAUTHORIZED);
+
+    // Another account's key sees that account only.
+    let bob = db::user_by_name(&s.state.db.lock(), "bob").unwrap().unwrap();
+    let Ok((_, bob_key)) = davit::dash::create(&s.state.db.lock(), bob.id, "Bob's", "UTC") else { panic!("no key for bob") };
+    let b = s.with_key("/api/dashboard", &bob_key).await.json();
+    assert_eq!((b["contacts"].as_i64(), b["events_week"].as_i64()), (Some(0), Some(0)), "{b}");
+
+    // Signed in to the page, the owner reads the same without a key.
+    assert_eq!(s.api("GET", "/api/dashboard", &cookie, Value::Null).await.json()["contacts"], json!(2));
+    assert_eq!(s.send(Request::builder().uri("/api/dashboard").body(Body::empty()).unwrap()).await.status, StatusCode::UNAUTHORIZED);
+
+    // Listed for its owner, with when it was last used; revoked, it stops.
+    let keys = s.api("GET", "/api/account/dashboard-keys", &cookie, Value::Null).await.json();
+    assert_eq!((keys["keys"].as_array().unwrap().len(), keys["keys"][0]["label"].as_str()), (1, Some("Homepage")));
+    assert!(keys["keys"][0]["lastUsed"].is_i64());
+    assert!(!keys.to_string().contains(&key), "the key itself is never shown again");
+    let id = keys["keys"][0]["id"].as_i64().unwrap();
+    assert_eq!(s.api("DELETE", &format!("/api/account/dashboard-keys/{id}"), &cookie, Value::Null).await.status, StatusCode::OK);
+    assert_eq!(s.with_key("/api/dashboard", &key).await.status, StatusCode::UNAUTHORIZED);
+    let audit = s.api("GET", "/api/account/security", &cookie, Value::Null).await.json()["audit"].to_string();
+    assert!(audit.contains("dashboard-key-created") && audit.contains("dashboard-key-revoked"), "{audit}");
+}
+
+#[tokio::test]
+async fn wrong_dashboard_keys_lock_out_the_guesser() {
+    let s = server();
+    for _ in 0..6 {
+        assert_eq!(s.with_key("/api/dashboard", "davit_wrong").await.status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(s.with_key("/api/dashboard", "davit_wrong").await.status, StatusCode::TOO_MANY_REQUESTS);
 }

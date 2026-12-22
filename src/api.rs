@@ -200,6 +200,7 @@ pub fn routes(state: State) -> Router<State> {
         .route("/backups/restore", post(restore_backup))
         .route("/backups/{name}", get(download_backup).delete(delete_backup))
         .merge(crate::calapi::routes())
+        .merge(crate::dash::routes())
         .merge(crate::subs::routes())
         .merge(crate::mail::routes())
         .fallback(|| async { missing() })
@@ -1026,7 +1027,7 @@ fn names_agree(a: &str, b: &str) -> bool {
 /// shared email address or phone number under names that agree. A shared
 /// number alone is not enough: households and offices share numbers, and
 /// merging two people is worse than missing a duplicate.
-fn duplicate_sets(list: &[db::Summary]) -> Vec<Vec<i64>> {
+pub(crate) fn duplicate_sets(list: &[db::Summary]) -> Vec<Vec<i64>> {
     let mut parent: Vec<usize> = (0..list.len()).collect();
     // What each contact matches on, and its name; "" for a card that is
     // shown under its own email or number because it has no real name.

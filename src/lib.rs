@@ -9,6 +9,7 @@ pub mod calapi;
 pub mod caldav;
 pub mod config;
 pub mod contact;
+pub mod dash;
 pub mod dav;
 pub mod event;
 pub mod db;

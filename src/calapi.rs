@@ -46,7 +46,7 @@ pub fn routes() -> Router<State> {
 }
 
 /// The browser's zone; UTC when it names none Davit knows.
-fn zone(name: Option<&str>) -> Tz {
+pub(crate) fn zone(name: Option<&str>) -> Tz {
     name.and_then(|n| n.trim().parse().ok()).unwrap_or(chrono_tz::UTC)
 }
 
@@ -208,7 +208,7 @@ pub(crate) fn my_addresses(conn: &Connection, user: &db::User) -> anyhow::Result
 
 /// Birthdays and anniversaries from the account's contacts that fall in
 /// `[from, to)`. A 29 February comes on the 28th in other years.
-fn contact_dates(conn: &Connection, user: &db::User, from: NaiveDate, to: NaiveDate) -> anyhow::Result<Vec<Value>> {
+pub(crate) fn contact_dates(conn: &Connection, user: &db::User, from: NaiveDate, to: NaiveDate) -> anyhow::Result<Vec<Value>> {
     let mut out = Vec::new();
     for book in db::books(conn, user.id)? {
         for card in db::cards(conn, book.id)? {
@@ -251,20 +251,13 @@ fn local_day(at: DateTime<Utc>, home: Tz) -> String {
     home.from_utc_datetime(&at.naive_utc()).format("%Y-%m-%d").to_string()
 }
 
-/// The events of every calendar of the account in a period, one entry per
-/// occurrence, plus birthdays and anniversaries from the contacts.
-async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Period>) -> R {
-    let home = zone(q.tz.as_deref());
-    let (from, to) = (day(&q.from, "first")?, day(&q.to, "last")?);
-    if to <= from || (to - from).num_days() > MAX_DAYS {
-        return Err(bad("Ask for a period of up to 400 days."));
-    }
-    let (start, end) = (When::Date(from).utc(home), When::Date(to).utc(home));
-    let conn = state.db.lock();
-    let mine = my_addresses(&conn, &auth.user)?;
+/// Every occurrence in `[start, end)` of the account's events, its own
+/// calendars' and those it subscribes to, in the order they are stored.
+pub(crate) fn occurrences_between(conn: &Connection, user: &db::User, start: DateTime<Utc>, end: DateTime<Utc>, home: Tz) -> anyhow::Result<Vec<Value>> {
+    let mine = my_addresses(conn, user)?;
     let mut out = Vec::new();
-    for c in cal::calendars(&conn, auth.user.id)? {
-        for stored in cal::events_between(&conn, c.id, Some((start.timestamp(), end.timestamp())))? {
+    for c in cal::calendars(conn, user.id)? {
+        for stored in cal::events_between(conn, c.id, Some((start.timestamp(), end.timestamp())))? {
             let Ok(parsed) = ical::parse(&stored.ical) else { continue };
             let series = repeats(&parsed);
             for o in ical::occurrences(&parsed, start, end, home) {
@@ -294,8 +287,8 @@ async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Peri
         }
     }
     // Calendars subscribed to by web address: read-only, so marked as such.
-    for s in crate::subs::list(&conn, auth.user.id)? {
-        for stored in crate::subs::events_between(&conn, s.id, start.timestamp(), end.timestamp())? {
+    for s in crate::subs::list(conn, user.id)? {
+        for stored in crate::subs::events_between(conn, s.id, start.timestamp(), end.timestamp())? {
             let Ok(parsed) = ical::parse(&stored.ical) else { continue };
             let series = repeats(&parsed);
             for o in ical::occurrences(&parsed, start, end, home) {
@@ -324,6 +317,20 @@ async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Peri
             }
         }
     }
+    Ok(out)
+}
+
+/// The events of every calendar of the account in a period, one entry per
+/// occurrence, plus birthdays and anniversaries from the contacts.
+async fn events(AxState(state): AxState<State>, auth: Auth, Query(q): Query<Period>) -> R {
+    let home = zone(q.tz.as_deref());
+    let (from, to) = (day(&q.from, "first")?, day(&q.to, "last")?);
+    if to <= from || (to - from).num_days() > MAX_DAYS {
+        return Err(bad("Ask for a period of up to 400 days."));
+    }
+    let (start, end) = (When::Date(from).utc(home), When::Date(to).utc(home));
+    let conn = state.db.lock();
+    let out = occurrences_between(&conn, &auth.user, start, end, home)?;
     let dates = contact_dates(&conn, &auth.user, from, to)?;
     ok(json!({ "events": out, "dates": dates }))
 }
