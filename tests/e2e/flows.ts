@@ -173,6 +173,31 @@ await clickText("dialog[open] .btn", "Done");
 await sleep(500);
 check("sync password is listed", (await text(".table")).includes("Test phone"));
 
+// ---- settings: a dashboard key, used, then revoked
+await p.goto(`${BASE}/#/settings/dashboards`);
+await sleep(500);
+await clickText(".btn", "Create dashboard key");
+await p.type("dialog[open] input", "Homepage");
+await p.keyboard.press("Enter");
+await sleep(600);
+const dashKey = (await p.$$eval("dialog[open] .copy-row code", (els) => els.map((e) => e.textContent)))[0] ?? "";
+check("dashboard key is shown once", /^davit_[A-Za-z0-9_-]{43}$/.test(dashKey), dashKey);
+await clickText("dialog[open] .btn", "Done");
+await sleep(500);
+check("dashboard key is listed", (await text(".settings-body .table")).includes("Homepage"));
+const withKey = (key: string) => p.evaluate(async (key) => {
+  const r = await fetch("/api/dashboard", { credentials: "omit", headers: { "X-Api-Key": key } });
+  return { status: r.status, body: await r.json() };
+}, key);
+const read = await withKey(dashKey);
+check("the key reads the dashboard", read.status === 200 && read.body.contacts > 0, JSON.stringify(read));
+await shot("dashboards");
+await clickText(".settings-body .btn", "Revoke");
+await clickText("dialog[open] .btn", "Revoke");
+await sleep(500);
+check("revoked key is gone from the list", (await text(".settings-body")).includes("No dashboard keys yet."));
+check("revoked key stops working", (await withKey(dashKey)).status === 401);
+
 await p.goto(`${BASE}/#/settings/backups`);
 await sleep(500);
 await clickText(".btn", "Back up now");

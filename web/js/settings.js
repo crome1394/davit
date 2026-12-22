@@ -3,14 +3,14 @@
 import { api, get, post, put, del } from './api.js';
 import { h, add, clear, button, iconButton, icon, showError, when, avatar, dialog, toast, confirmDialog, promptDialog, copyText, download, timeField } from './dom.js';
 import { state, go, loadSession, loadContacts, changed, saveSettings, setting, meContact, setMe, sorted } from './app.js';
-import { cal, loadCalendars, subscribeDialog, subSettings, refreshSub, unsubscribe } from './calendar.js';
+import { cal, loadCalendars, subscribeDialog, subSettings, refreshSub, unsubscribe, TZ } from './calendar.js';
 import { notifyPrefs, notifyState, askPermission, show, chime } from './notify.js';
 
 // Settings come in groups: what both apps share, then each app's own, then
 // what only the administrator sees. More are added as features arrive, so
 // they are a list down the side, not a row of tabs.
 export const GROUPS = [
-  ['General', [['account', 'Account', 'user'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'shield'], ['sync', 'Phone sync', 'sync']]],
+  ['General', [['account', 'Account', 'user'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'shield'], ['sync', 'Phone sync', 'sync'], ['dashboards', 'Dashboards', 'key']]],
   ['Contacts', [['contacts', 'Contacts', 'users'], ['books', 'Address books', 'book']]],
   ['Calendar', [['calendar', 'Calendar', 'calendar'], ['notifications', 'Notifications', 'bell'], ['invitations', 'Invitations', 'mail'], ['subscriptions', 'Subscriptions', 'link']]],
   ['Administration', [['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']], true],
@@ -172,13 +172,54 @@ async function sync(redraw) {
   ];
 }
 
+// ----------------------------------------------------------- dashboards
+
+// Read-only keys for dashboards such as Homepage (docs/dashboard.md).
+async function dashboards(redraw) {
+  const { keys } = await get('/account/dashboard-keys');
+  const base = `${location.origin}/api/dashboard`;
+  const create = async () => {
+    const label = await promptDialog('New dashboard key', 'Which dashboard is it for?', '', 'Create', { hint: 'For example "Homepage". One per dashboard, so you can revoke each on its own.' });
+    if (!label || !label.trim()) return;
+    try {
+      const res = await post('/account/dashboard-keys', { label, timezone: TZ });
+      dialog({
+        title: 'Your new dashboard key',
+        body: [
+          h('p', {}, 'Put this in the dashboard\'s settings, sent as an X-Api-Key header. It is shown only this once.'),
+          copyRow('Key', res.key), copyRow('Address', base),
+          h('p', { class: 'hint' }, `It only reads this account's totals, today's events and birthdays, counted in ${TZ.replace(/_/g, ' ')}. It cannot sign in here, sync, or change anything, and you can revoke it at any time.`),
+        ],
+        actions: [{ label: 'Done', kind: 'primary' }],
+        onclose: redraw,
+      });
+    } catch (e) { showError(e); }
+  };
+  return [
+    card('What a dashboard can read',
+      h('p', {}, 'A dashboard such as Homepage can show your contacts, today\'s events, what is coming up and birthdays. It reads them with a dashboard key from these addresses:'),
+      copyRow('Totals', base), copyRow('Today', `${base}/today`), copyRow('Coming up', `${base}/upcoming`), copyRow('Birthdays', `${base}/birthdays`),
+      h('p', { class: 'hint' }, 'Send the key as an X-Api-Key header, never in the address. Opened here, signed in, each address shows what a dashboard gets.')),
+    card('Dashboard keys',
+      table(['Dashboard', 'Time zone', 'Created', 'Last used', 'From', ''], keys.map((k) => [
+        k.label, k.timezone.replace(/_/g, ' '), when(k.created, { time: false }), k.lastUsed ? when(k.lastUsed) : 'Never',
+        k.lastIp ? h('span', { title: k.lastAgent }, k.lastIp) : '',
+        button('Revoke', async () => {
+          if (!await confirmDialog('Revoke dashboard key', `"${k.label}" will stop showing Davit until it gets a new key.`, 'Revoke', { danger: true })) return;
+          try { await del(`/account/dashboard-keys/${k.id}`); redraw(); } catch (e) { showError(e); }
+        }, { kind: 'text danger' }),
+      ]), 'No dashboard keys yet.'),
+      h('div', { class: 'card-foot' }, button('Create dashboard key', create, { kind: 'primary', icon: 'plus' }))),
+  ];
+}
+
 // ------------------------------------------------------------- security
 
 const ACTIONS = {
   login: 'Signed in', 'login-denied': 'Sign-in refused', logout: 'Signed out', 'sync-denied': 'Sync sign-in refused',
   'password-changed': 'Password changed', 'two-step-enabled': 'Two-step sign-in turned on', 'two-step-disabled': 'Two-step sign-in turned off',
   'recovery-code-used': 'Recovery code used', 'sync-password-created': 'Sync password created', 'sync-password-revoked': 'Sync password revoked',
-  'session-ended': 'Browser signed out', import: 'Import', export: 'Export', 'backup-created': 'Backup created', 'backup-restored': 'Backup restored',
+  'session-ended': 'Browser signed out', 'dashboard-key-created': 'Dashboard key created', 'dashboard-key-revoked': 'Dashboard key revoked', import: 'Import', export: 'Export', 'backup-created': 'Backup created', 'backup-restored': 'Backup restored',
   'backup-downloaded': 'Backup downloaded', 'backup-deleted': 'Backup deleted', 'book-deleted': 'Address book deleted', 'trash-emptied': 'Trash emptied',
 };
 
@@ -729,5 +770,5 @@ async function notifications(redraw) {
   ];
 }
 
-const PAGES = { account, appearance, security, sync, contacts, books, calendar, notifications, invitations, subscriptions, people, backups, server };
+const PAGES = { account, appearance, security, sync, dashboards, contacts, books, calendar, notifications, invitations, subscriptions, people, backups, server };
 
