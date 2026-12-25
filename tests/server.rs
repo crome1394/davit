@@ -896,6 +896,68 @@ async fn calendar_import_export_and_birthdays() {
 }
 
 #[tokio::test]
+async fn birthdays_sync_as_a_read_only_calendar() {
+    const BDAYS: &str = "/dav/calendars/ada/contact-birthdays/";
+    let s = server();
+    let cookie = s.login().await;
+    let grace = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:g\r\nFN:Grace Hopper\r\nBDAY:1906-12-09\r\nEND:VCARD\r\n";
+    assert_eq!(s.dav("PUT", &format!("{BOOK}g.vcf"), &[], grace).await.status, StatusCode::CREATED);
+    let ask = r#"<propfind xmlns="DAV:" xmlns:CS="http://calendarserver.org/ns/"><prop><displayname/><current-user-privilege-set/><CS:getctag/><sync-token/><supported-report-set/></prop></propfind>"#;
+
+    // Off until asked for: a phone does not gain a calendar by itself.
+    assert!(!s.dav("PROPFIND", "/dav/calendars/ada/", &[("Depth", "1")], ask).await.body.contains("Birthdays"));
+    assert_eq!(s.dav("PROPFIND", BDAYS, &[], ask).await.status, StatusCode::NOT_FOUND);
+    let set = |v: Value| s.api("PUT", "/api/account", &cookie, json!({ "settings": v }));
+    assert_eq!(set(json!({ "birthdayCalendar": true })).await.status, StatusCode::OK);
+    let home = s.dav("PROPFIND", "/dav/calendars/ada/", &[("Depth", "1")], ask).await.body;
+    assert!(home.contains("<D:displayname>Birthdays</D:displayname>") && home.contains("<D:displayname>Calendar</D:displayname>"), "{home}");
+
+    // Read-only, and no promise of incremental sync it could not keep.
+    let ctag = |body: &str| body.split("<CS:getctag>").nth(1).unwrap().split('<').next().unwrap().to_string();
+    let before = s.dav("PROPFIND", BDAYS, &[("Depth", "0")], ask).await.body;
+    assert!(before.contains("<D:read/>") && !before.contains("<D:write"), "{before}");
+    assert!(before.contains("calendar-query") && !before.contains("sync-collection") && !before.contains("urn:x-davit:sync:"), "{before}");
+    let sync = r#"<sync-collection xmlns="DAV:"><sync-token/><prop><getetag/></prop></sync-collection>"#;
+    assert_eq!(s.dav("REPORT", BDAYS, &[], sync).await.status, StatusCode::FORBIDDEN);
+
+    // What DAVx5 does next: which events (of now on), then fetch them.
+    let query = r#"<C:calendar-query xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><getetag/></prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"><C:time-range start="20260901T000000Z"/></C:comp-filter></C:comp-filter></C:filter></C:calendar-query>"#;
+    let listed = s.dav("REPORT", BDAYS, &[("Depth", "1")], query).await.body;
+    let href = listed.split("<D:href>").nth(1).unwrap().split('<').next().unwrap().to_string();
+    let multiget = format!(r#"<C:calendar-multiget xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><getetag/><C:calendar-data/></prop><href>{href}</href></C:calendar-multiget>"#);
+    let got = s.dav("REPORT", BDAYS, &[], &multiget).await.body;
+    assert!(got.contains("SUMMARY:Grace Hopper's birthday (1906)"), "{got}");
+    assert!(got.contains("RRULE:FREQ=YEARLY") && got.contains("TRIGGER:PT540M"), "reminds at 9:00: {got}");
+    let one = s.dav("GET", &href, &[], "").await;
+    assert_eq!((one.status, one.body.matches("BEGIN:VALARM").count()), (StatusCode::OK, 1));
+    assert_eq!(s.dav("GET", &href, &[("If-None-Match", &one.etag())], "").await.status, StatusCode::NOT_MODIFIED);
+
+    // Nothing can be written to it, and the contact is not touched by trying.
+    let lunch = event("ev-1", "Lunch", "DTSTART:20260314T120000Z\r\n");
+    for (method, path) in [("PUT", format!("{BDAYS}x.ics")), ("PUT", href.clone()), ("DELETE", href.clone()), ("DELETE", BDAYS.into()), ("PROPPATCH", BDAYS.into()), ("MKCALENDAR", BDAYS.into())] {
+        let r = s.dav(method, &path, &[], &lunch).await;
+        assert!(r.status == StatusCode::FORBIDDEN && r.body.contains("need-privileges"), "{method} {path}: {} {}", r.status, r.body);
+    }
+    assert_eq!(s.dav("GET", &format!("{BOOK}g.vcf"), &[], "").await.body, grace);
+
+    // The tag stays while nothing changes, and moves with a reminder setting
+    // or a contact; the event keeps its address.
+    assert_eq!(ctag(&s.dav("PROPFIND", BDAYS, &[("Depth", "0")], ask).await.body), ctag(&before));
+    assert_eq!(set(json!({ "birthdayCalendar": true, "birthdayTime": "08:00", "birthdayAhead": 7 })).await.status, StatusCode::OK);
+    let sooner = s.dav("GET", &href, &[], "").await;
+    assert!(sooner.body.contains("TRIGGER:PT480M") && sooner.body.contains("TRIGGER:-PT9600M"), "{}", sooner.body);
+    let moved = s.dav("PROPFIND", BDAYS, &[("Depth", "0")], ask).await.body;
+    assert_ne!(ctag(&moved), ctag(&before));
+    assert_eq!(s.dav("PUT", &format!("{BOOK}g.vcf"), &[], &grace.replace("12-09", "12-10")).await.status, StatusCode::NO_CONTENT);
+    assert!(s.dav("GET", &href, &[], "").await.body.contains("DTSTART;VALUE=DATE:19701210"));
+    assert_ne!(ctag(&s.dav("PROPFIND", BDAYS, &[("Depth", "0")], ask).await.body), ctag(&moved));
+    assert_eq!(set(json!({ "birthdayCalendar": true, "birthdayAlarm": false })).await.status, StatusCode::OK);
+    assert!(!s.dav("GET", &href, &[], "").await.body.contains("VALARM"), "no reminder when none is wanted");
+    assert_eq!(s.dav("DELETE", &format!("{BOOK}g.vcf"), &[], "").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(s.dav("GET", &href, &[], "").await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn subscribed_calendars() {
     let s = server();
     let cookie = s.login().await;

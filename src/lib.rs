@@ -4,6 +4,7 @@ pub mod about;
 pub mod api;
 pub mod auth;
 pub mod backup;
+pub mod bdays;
 pub mod cal;
 pub mod calapi;
 pub mod caldav;

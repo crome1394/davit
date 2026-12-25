@@ -748,6 +748,8 @@ async function notifications(redraw) {
   };
   const bdays = h('input', { type: 'checkbox', checked: notifyPrefs.birthdays(), onchange: () => saveSettings({ birthdayReminders: bdays.checked }) });
   const bdayTime = timeField(notifyPrefs.birthdayTime(), { label: 'Birthday reminder time', onchange: () => saveSettings({ birthdayTime: bdayTime.value || '09:00' }) });
+  const toPhone = h('input', { type: 'checkbox', checked: setting('birthdayCalendar', false), onchange: async () => { await saveSettings({ birthdayCalendar: toPhone.checked }); redraw(); } });
+  const phoneAlarm = h('input', { type: 'checkbox', checked: setting('birthdayAlarm', true), onchange: async () => { await saveSettings({ birthdayAlarm: phoneAlarm.checked }); redraw(); } });
   const permission = {
     granted: h('p', { class: 'hint ok-line' }, 'This browser shows Davit\'s notifications.'),
     denied: h('p', { class: 'form-error' }, 'This browser blocks Davit\'s notifications. Allow them in the site settings (the lock or icon beside the address), then reload. Until then reminders appear inside the page.'),
@@ -765,8 +767,14 @@ async function notifications(redraw) {
       select('reminder', 10, [[-1, 'None'], [0, 'At the start'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [1440, '1 day before']], 'Timed events', 'Each event can have its own; this is what a new one starts with.'),
       select('allDayReminder', -1, [[-1, 'None'], [900, 'The day before at 9:00'], [420, 'The day before at 17:00'], [2340, 'Two days before at 9:00'], [10980, 'A week before at 9:00']], 'All-day events')),
     card('Birthdays and anniversaries',
-      h('label', { class: 'check' }, bdays, h('span', {}, 'Remind me on the day (from your contacts)')),
-      field('At', bdayTime)),
+      h('label', { class: 'check' }, bdays, h('span', {}, 'Remind me in the browser on the day (from your contacts)')),
+      h('label', { class: 'check' }, toPhone, h('span', {}, 'Offer phones a Birthdays calendar')),
+      toPhone.checked ? [
+        h('p', { class: 'hint' }, 'In DAVx5, open the account, refresh the list of calendars and tick Birthdays. It is read-only: change a date on the contact.'),
+        h('label', { class: 'check' }, phoneAlarm, h('span', {}, 'Phones remind me on the day')),
+        phoneAlarm.checked ? select('birthdayAhead', 0, [[0, 'No'], [1, '1 day before'], [2, '2 days before'], [3, '3 days before'], [7, 'A week before'], [14, 'Two weeks before']], 'And ahead of it') : null,
+      ] : null,
+      field('Reminder time', bdayTime)),
   ];
 }
 

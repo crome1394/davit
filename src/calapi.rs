@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use crate::api::{ApiError, Auth, R, bad, missing, ok};
 use crate::ical::{Component, When};
 use crate::vcard::Prop;
-use crate::{State, cal, contact, db, event, ical, vcard};
+use crate::{State, bdays, cal, contact, db, event, ical, vcard};
 
 pub fn routes() -> Router<State> {
     Router::new()
@@ -210,37 +210,16 @@ pub(crate) fn my_addresses(conn: &Connection, user: &db::User) -> anyhow::Result
 /// `[from, to)`. A 29 February comes on the 28th in other years.
 pub(crate) fn contact_dates(conn: &Connection, user: &db::User, from: NaiveDate, to: NaiveDate) -> anyhow::Result<Vec<Value>> {
     let mut out = Vec::new();
-    for book in db::books(conn, user.id)? {
-        for card in db::cards(conn, book.id)? {
-            if card.is_group || !card.vcard.contains("BDAY") && !card.vcard.to_ascii_uppercase().contains("ANNIVERSARY") && !card.vcard.contains("X-ABDATE") {
-                continue;
-            }
-            let Ok(parsed) = vcard::parse_one(&card.vcard) else { continue };
-            let view = contact::view(&parsed);
-            for item in view.dates.iter().filter(|d| matches!(d.r#type.as_str(), "birthday" | "anniversary")) {
-                let v = item.value.trim();
-                let (year, rest) = match v.strip_prefix("--") {
-                    Some(md) => (None, md.to_string()),
-                    None => (v.get(..4).and_then(|y| y.parse::<i32>().ok()), v.get(5..).unwrap_or("").to_string()),
-                };
-                let mut md = rest.split('-');
-                let (Some(Ok(m)), Some(Ok(d))) = (md.next().map(str::parse::<u32>), md.next().map(str::parse::<u32>)) else { continue };
-                for y in from.year()..=to.year() {
-                    let Some(date) = NaiveDate::from_ymd_opt(y, m, d).or_else(|| (m == 2 && d == 29).then(|| NaiveDate::from_ymd_opt(y, 2, 28)).flatten()) else {
-                        continue;
-                    };
-                    if date < from || date >= to {
-                        continue;
-                    }
-                    out.push(json!({
-                        "kind": item.r#type,
-                        "contactId": card.id,
-                        "name": card.name,
-                        "date": date.format("%Y-%m-%d").to_string(),
-                        "years": year.map(|b| y - b).filter(|n| *n > 0 && *n < 150),
-                    }));
-                }
-            }
+    for d in bdays::dates(conn, user)? {
+        for y in from.year()..=to.year() {
+            let Some(date) = d.in_year(y).filter(|date| (from..to).contains(date)) else { continue };
+            out.push(json!({
+                "kind": d.kind,
+                "contactId": d.contact_id,
+                "name": d.name,
+                "date": date.format("%Y-%m-%d").to_string(),
+                "years": d.year.map(|b| y - b).filter(|n| *n > 0 && *n < 150),
+            }));
         }
     }
     out.sort_by(|a, b| a["date"].as_str().cmp(&b["date"].as_str()));

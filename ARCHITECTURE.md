@@ -42,6 +42,7 @@ browser ────────┘                           └────►
 | `src/imap.rs` | The little IMAP the inbox check needs, over TLS |
 | `src/subs.rs` | Calendars subscribed to by address: fetching on a schedule, one row per event, read-only listing and copying |
 | `src/caldav.rs` | CalDAV: the calendar half of `/dav/`, behind the sign-in and limits of `dav.rs` |
+| `src/bdays.rs` | Birthdays and anniversaries from the contacts: their dates, and the read-only calendar of them that `caldav.rs` offers phones, worked out on each request |
 | `src/labels.rs` | Labels across `CATEGORIES` and group cards |
 | `src/db.rs` | Schema, migrations, every SQL statement |
 | `src/dav.rs` | The CardDAV protocol |
@@ -138,6 +139,11 @@ random marker stored in `meta`; `davit restore` gives the restored database
 a new one, because its revision numbers no longer mean what clients
 remember. `getctag` carries the same epoch and revision for clients that
 poll.
+
+The birthday calendar has no revisions: it is made from the contacts on
+each request, so it offers no `sync-token` or `sync-collection`. Its
+`getctag` is a hash of its events' ETags; clients that see it change compare
+the ETags themselves.
 
 Conflicts are handled with ETags exactly as the RFC describes: `If-Match`
 on update and delete, `If-None-Match: *` on create. The web UI's save sends

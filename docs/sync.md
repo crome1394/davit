@@ -60,6 +60,16 @@ server, so nothing is lost.
 - A deleted event waits in a trash on the server and a changed one keeps
   its earlier versions, as contacts do.
 
+### Birthdays
+
+Turn on **Settings → Notifications → Offer phones a Birthdays calendar**,
+then in DAVx5 open the account, refresh its list of calendars and tick
+**Birthdays**. The birthdays and anniversaries of your contacts then appear
+in the phone's calendar app, with a reminder on the day (9:00 unless you
+choose another time) and, if you like, one some days ahead. It is
+read-only: change a date on the contact, and the calendar follows at the
+next sync.
+
 ## Showing an app only some contacts (Android)
 
 Android gives an app either all contacts on the phone or none; it cannot

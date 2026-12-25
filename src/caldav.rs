@@ -11,6 +11,10 @@
 //! Events are stored and returned exactly as uploaded. Only events are
 //! held: a task or journal entry is refused, and the calendars say so, so
 //! clients do not offer to put any here.
+//!
+//! One calendar is not stored: the contacts' birthdays (`bdays.rs`), offered
+//! read-only. It has no revisions, so it promises no `sync-token`; clients
+//! then see from `getctag` whether to compare its `ETags`.
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
@@ -19,7 +23,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use crate::dav::{self, Conn, Outcome, QName, Target, Wanted, bad_xml, gone, multistatus, not_found, plain, precondition, q, respond, wrap};
 use crate::guard::Client;
 use crate::xml::{self, APPLE, CAL, CS, DAV, Element, esc};
-use crate::{State, cal, db, ical};
+use crate::{State, bdays, cal, db, ical, vcard};
 
 pub(crate) fn home_href(user: &str) -> String {
     format!("/dav/calendars/{}/", xml::encode_segment(user))
@@ -31,6 +35,77 @@ fn event_href(user: &str, slug: &str, name: &str) -> String {
     format!("{}{}", cal_href(user, slug), xml::encode_segment(name))
 }
 
+/// A calendar as clients see it: a stored one, or one made up on request.
+struct Shelf {
+    cal: cal::Calendar,
+    made: Option<Vec<cal::Event>>,
+}
+
+impl Shelf {
+    fn stored(cal: cal::Calendar) -> Self {
+        Self { cal, made: None }
+    }
+
+    fn birthdays(conn: &Conn, user: &db::User) -> anyhow::Result<Option<Self>> {
+        Ok(bdays::calendar(conn, user)?.map(|(cal, events)| Self { cal, made: Some(events) }))
+    }
+
+    fn find(conn: &Conn, user: &db::User, slug: &str) -> anyhow::Result<Option<Self>> {
+        match cal::calendar_by_slug(conn, user.id, slug)? {
+            Some(c) => Ok(Some(Self::stored(c))),
+            None if slug == bdays::SLUG => Self::birthdays(conn, user),
+            None => Ok(None),
+        }
+    }
+
+    fn all(conn: &Conn, user: &db::User) -> anyhow::Result<Vec<Self>> {
+        let mut out: Vec<Self> = cal::calendars(conn, user.id)?.into_iter().map(Self::stored).collect();
+        if !out.iter().any(|s| s.cal.slug == bdays::SLUG) {
+            out.extend(Self::birthdays(conn, user)?);
+        }
+        Ok(out)
+    }
+
+    fn read_only(&self) -> bool {
+        self.made.is_some()
+    }
+
+    fn event(&self, conn: &Conn, href: &str) -> anyhow::Result<Option<cal::Event>> {
+        match &self.made {
+            Some(events) => Ok(events.iter().find(|e| e.href == href).cloned()),
+            None => cal::event_by_href(conn, self.cal.id, href),
+        }
+    }
+
+    /// The events that may touch `range`; `Query::matches` decides.
+    fn between(&self, conn: &Conn, range: Option<(i64, i64)>) -> anyhow::Result<Vec<cal::Event>> {
+        match &self.made {
+            Some(events) => Ok(events.clone()),
+            None => cal::events_between(conn, self.cal.id, range),
+        }
+    }
+
+    fn metas(&self, conn: &Conn) -> anyhow::Result<Vec<cal::EventMeta>> {
+        match &self.made {
+            Some(events) => Ok(events.iter().map(meta_of).collect()),
+            None => cal::event_metas(conn, self.cal.id),
+        }
+    }
+
+    /// Changes whenever anything in the calendar does.
+    fn ctag(&self, state: &State) -> String {
+        match &self.made {
+            Some(events) => {
+                let tags: Vec<&str> = events.iter().flat_map(|e| [e.href.as_str(), e.etag.as_str()]).collect();
+                format!("davit-made-{}", vcard::etag(&tags.join("\n")))
+            }
+            None => format!("davit-{}-c{}", state.sync_epoch, self.cal.rev),
+        }
+    }
+}
+
+const READ_ONLY: &str = "<D:privilege><D:read/></D:privilege><D:privilege><D:read-current-user-privilege-set/></D:privilege>";
+
 fn sync_token(state: &State, c: &cal::Calendar) -> String {
     dav::token_for(state, 'c', c.id, c.rev)
 }
@@ -40,13 +115,13 @@ fn sync_token(state: &State, c: &cal::Calendar) -> String {
 enum Res<'a> {
     /// `/dav/calendars/` and an account's own folder under it.
     Folder,
-    Calendar(&'a cal::Calendar),
+    Calendar(&'a Shelf),
     Event(&'a cal::EventMeta, Option<&'a str>),
 }
 
 const REPORTS: &str = "<D:supported-report><D:report><CAL:calendar-multiget/></D:report></D:supported-report>\
-<D:supported-report><D:report><CAL:calendar-query/></D:report></D:supported-report>\
-<D:supported-report><D:report><D:sync-collection/></D:report></D:supported-report>";
+<D:supported-report><D:report><CAL:calendar-query/></D:report></D:supported-report>";
+const SYNC_REPORT: &str = "<D:supported-report><D:report><D:sync-collection/></D:report></D:supported-report>";
 
 /// The value of one property, or `None` if the resource does not have it.
 fn prop(state: &State, user: &db::User, res: &Res, ns: &str, name: &str) -> Option<String> {
@@ -57,18 +132,20 @@ fn prop(state: &State, user: &db::User, res: &Res, ns: &str, name: &str) -> Opti
         (DAV, "resourcetype", Res::Calendar(_)) => "<D:collection/><CAL:calendar/>".into(),
         (DAV, "resourcetype", Res::Event(..)) => String::new(),
         (DAV, "displayname", Res::Folder) => "Calendars".into(),
-        (DAV, "displayname", Res::Calendar(c)) => esc(&c.name),
+        (DAV, "displayname", Res::Calendar(c)) => esc(&c.cal.name),
+        (DAV, "current-user-privilege-set", Res::Calendar(c)) if c.read_only() => READ_ONLY.into(),
         (DAV, "current-user-privilege-set", _) => dav::PRIVILEGES.into(),
-        (CAL, "calendar-description", Res::Calendar(c)) => esc(&c.description),
-        (APPLE, "calendar-color", Res::Calendar(c)) if !c.color.is_empty() => esc(&c.color),
-        (CAL, "calendar-timezone", Res::Calendar(c)) if !c.timezone.is_empty() => esc(&c.timezone),
+        (CAL, "calendar-description", Res::Calendar(c)) => esc(&c.cal.description),
+        (APPLE, "calendar-color", Res::Calendar(c)) if !c.cal.color.is_empty() => esc(&c.cal.color),
+        (CAL, "calendar-timezone", Res::Calendar(c)) if !c.cal.timezone.is_empty() => esc(&c.cal.timezone),
         // Events only: clients read this before offering to store tasks.
         (CAL, "supported-calendar-component-set", Res::Calendar(_)) => "<CAL:comp name=\"VEVENT\"/>".into(),
         (CAL, "supported-calendar-data", Res::Calendar(_)) => "<CAL:calendar-data content-type=\"text/calendar\" version=\"2.0\"/>".into(),
         (CAL, "max-resource-size", Res::Calendar(_)) => state.cfg.max_card.to_string(),
-        (CS, "getctag", Res::Calendar(c)) => format!("davit-{}-c{}", state.sync_epoch, c.rev),
-        (DAV, "sync-token", Res::Calendar(c)) => sync_token(state, c),
-        (DAV, "supported-report-set", Res::Calendar(_)) => REPORTS.into(),
+        (CS, "getctag", Res::Calendar(c)) => c.ctag(state),
+        (DAV, "sync-token", Res::Calendar(c)) if !c.read_only() => sync_token(state, &c.cal),
+        (DAV, "supported-report-set", Res::Calendar(c)) if c.read_only() => REPORTS.into(),
+        (DAV, "supported-report-set", Res::Calendar(_)) => format!("{REPORTS}{SYNC_REPORT}"),
         (DAV, "getetag", Res::Event(m, _)) => format!("\"{}\"", m.etag),
         (DAV, "getcontenttype", Res::Event(..)) => "text/calendar; charset=utf-8; component=VEVENT".into(),
         (DAV, "getcontentlength", Res::Event(m, _)) => m.size.to_string(),
@@ -134,6 +211,13 @@ pub(crate) fn dispatch(
     headers: &HeaderMap,
     body: &str,
 ) -> Outcome {
+    // Made from the contacts: nothing written to it could be kept.
+    if let Target::Calendar(_, slug) | Target::Event(_, slug, _) = target
+        && matches!(method, "PUT" | "DELETE" | "PROPPATCH" | "MKCALENDAR" | "MKCOL")
+        && Shelf::find(conn, user, slug)?.is_some_and(|s| s.read_only())
+    {
+        return Ok(precondition(StatusCode::FORBIDDEN, "<D:need-privileges/>"));
+    }
     match method {
         "PROPFIND" => propfind(state, conn, user, target, headers, body),
         "REPORT" => report(state, conn, user, target, body),
@@ -172,23 +256,23 @@ fn propfind(state: &State, conn: &Conn, user: &db::User, target: &Target, header
         Target::CalHome(_) => {
             out.push_str(&response(state, user, &home_href(name), &Res::Folder, &wanted));
             if deep {
-                for c in cal::calendars(conn, user.id)? {
-                    out.push_str(&response(state, user, &cal_href(name, &c.slug), &Res::Calendar(&c), &wanted));
+                for c in Shelf::all(conn, user)? {
+                    out.push_str(&response(state, user, &cal_href(name, &c.cal.slug), &Res::Calendar(&c), &wanted));
                 }
             }
         }
         Target::Calendar(_, slug) => {
-            let Some(c) = cal::calendar_by_slug(conn, user.id, slug)? else { return not_found() };
+            let Some(c) = Shelf::find(conn, user, slug)? else { return not_found() };
             out.push_str(&response(state, user, &cal_href(name, slug), &Res::Calendar(&c), &wanted));
             if deep {
-                for m in cal::event_metas(conn, c.id)? {
+                for m in c.metas(conn)? {
                     out.push_str(&response(state, user, &event_href(name, slug, &m.href), &Res::Event(&m, None), &wanted));
                 }
             }
         }
         Target::Event(_, slug, file) => {
-            let Some(c) = cal::calendar_by_slug(conn, user.id, slug)? else { return not_found() };
-            let Some(event) = cal::event_by_href(conn, c.id, file)? else { return not_found() };
+            let Some(c) = Shelf::find(conn, user, slug)? else { return not_found() };
+            let Some(event) = c.event(conn, file)? else { return not_found() };
             let meta = meta_of(&event);
             out.push_str(&response(state, user, &event_href(name, slug, file), &Res::Event(&meta, Some(&event.ical)), &wanted));
         }
@@ -201,7 +285,7 @@ fn report(state: &State, conn: &Conn, user: &db::User, target: &Target, body: &s
     let Target::Calendar(_, slug) = target else {
         return Ok(plain(StatusCode::FORBIDDEN, "Reports run on a calendar"));
     };
-    let Some(c) = cal::calendar_by_slug(conn, user.id, slug)? else { return not_found() };
+    let Some(c) = Shelf::find(conn, user, slug)? else { return not_found() };
     let root = match xml::parse(body) {
         Ok(r) => r,
         Err(e) => return bad_xml(&e),
@@ -219,7 +303,7 @@ fn report(state: &State, conn: &Conn, user: &db::User, target: &Target, body: &s
             // Clients may send a full URL; only the path matters.
             let path = raw.find("://").and_then(|i| raw[i + 3..].find('/').map(|j| &raw[i + 3 + j..])).unwrap_or(raw);
             let event = match dav::target(path) {
-                Target::Event(u, s, file) if u == *name && s == *slug => cal::event_by_href(conn, c.id, &file)?,
+                Target::Event(u, s, file) if u == *name && s == *slug => c.event(conn, &file)?,
                 _ => None,
             };
             match event {
@@ -227,7 +311,8 @@ fn report(state: &State, conn: &Conn, user: &db::User, target: &Target, body: &s
                 None => out.push_str(&gone(raw)),
             }
         }
-    } else if root.is(DAV, "sync-collection") {
+    } else if root.is(DAV, "sync-collection") && !c.read_only() {
+        let c = &c.cal;
         let token = root.child(DAV, "sync-token").map_or("", |t| t.text.trim());
         let since = if token.is_empty() {
             None
@@ -256,7 +341,7 @@ fn report(state: &State, conn: &Conn, user: &db::User, target: &Target, body: &s
                 out.push_str(&dav::truncated(&cal_href(name, slug)));
                 dav::token_for(state, 'c', c.id, rev)
             }
-            None => sync_token(state, &c),
+            None => sync_token(state, c),
         };
         out.push_str(&format!("<D:sync-token>{}</D:sync-token>", esc(&token)));
     } else if root.is(CAL, "calendar-query") {
@@ -264,7 +349,7 @@ fn report(state: &State, conn: &Conn, user: &db::User, target: &Target, body: &s
         if query.nothing {
             return Ok(multistatus(""));
         }
-        for event in cal::events_between(conn, c.id, query.range)? {
+        for event in c.between(conn, query.range)? {
             if query.matches(&event) {
                 out.push_str(&one(&event));
             }
@@ -360,8 +445,8 @@ fn get(conn: &Conn, user: &db::User, target: &Target, headers: &HeaderMap) -> Ou
     let Target::Event(_, slug, file) = target else {
         return Ok(plain(StatusCode::OK, "This is Davit's CalDAV endpoint. Point a sync client such as DAVx5 at it."));
     };
-    let Some(c) = cal::calendar_by_slug(conn, user.id, slug)? else { return not_found() };
-    let Some(event) = cal::event_by_href(conn, c.id, file)? else { return not_found() };
+    let Some(c) = Shelf::find(conn, user, slug)? else { return not_found() };
+    let Some(event) = c.event(conn, file)? else { return not_found() };
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|c| dav::names_etag(c, &event.etag, false)) {
         let mut res = StatusCode::NOT_MODIFIED.into_response();
         res.headers_mut().insert(header::ETAG, dav::etag_header(&event.etag));

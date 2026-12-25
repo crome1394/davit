@@ -8,6 +8,10 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- Birthdays and anniversaries on the phone: **Settings → Notifications →
+  Offer phones a Birthdays calendar** adds a read-only calendar for DAVx5
+  and other sync apps, with a reminder on the day and, if wanted, some days
+  ahead.
 - A read-only dashboard API for Homepage and the like (docs/dashboard.md):
   totals, today's events, what is coming up and birthdays, plus a status
   that warns when the phone has stopped syncing or a backup is overdue.

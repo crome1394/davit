@@ -178,7 +178,8 @@ press `d`, `w`, `m` or `a`; `t` goes to today, `j` and `k` forward and back.
   events, read-only, and checks for changes on the schedule you pick. Open
   an event and choose the copy button to make your own copy of it.
 - **Birthdays and anniversaries** of your contacts appear by themselves,
-  under **Other**. Open one for a link to the contact.
+  under **Other**. Open one for a link to the contact. Phones can have them
+  too: see [Birthdays](sync.md#birthdays).
 - **Importing from Google:** Google Calendar → Settings → Import & export →
   Export, unzip the download, then a calendar's ⋮ → **Import events** with
   one of the `.ics` files. Importing twice changes nothing.

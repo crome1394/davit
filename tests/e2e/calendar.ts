@@ -325,6 +325,18 @@ await p.goto(`${BASE}/#/settings/notifications`);
 await p.waitForSelector(".settings-body .card");
 check("notification settings explain the browser's part", (await text(".settings-body")).includes("Show reminders while Davit is open") && (await text(".settings-body")).includes("Birthdays and anniversaries"));
 await shot("calendar-notifications");
+await clickText(".settings-body label.check", "Offer phones a Birthdays calendar");
+await sleep(400);
+check("the phone's birthday reminders appear once it is offered", (await text(".settings-body")).includes("Phones remind me on the day") && (await text(".settings-body")).includes("tick Birthdays"));
+const ahead = await p.evaluateHandle(() => [...document.querySelectorAll(".settings-body .field")].find((f) => f.textContent!.includes("And ahead of it"))!.querySelector("select"));
+await (ahead.asElement() as import("npm:puppeteer-core@23.11.1").ElementHandle<HTMLSelectElement>).select("7");
+await sleep(400);
+const phoneBirthdays = await p.evaluate(async () => (await (await fetch("/api/session")).json()).settings);
+check("offering birthdays to phones is saved", phoneBirthdays.birthdayCalendar === true && phoneBirthdays.birthdayAhead === 7, JSON.stringify(phoneBirthdays));
+await shot("birthdays-for-phones");
+await clickText(".settings-body label.check", "Offer phones a Birthdays calendar");
+await sleep(400);
+check("and can be taken back", !(await text(".settings-body")).includes("Phones remind me on the day"));
 // A reminder due a minute from now shows (here, inside the page).
 // Rounded down to the minute, the reminder falls 30 to 90 seconds after now.
 const soon = new Date(Date.now() + 150000);
