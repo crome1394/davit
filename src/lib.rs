@@ -14,6 +14,7 @@ pub mod dash;
 pub mod dav;
 pub mod event;
 pub mod db;
+pub mod feeds;
 pub mod fetch;
 pub mod guard;
 pub mod imap;
@@ -76,6 +77,7 @@ pub fn router(state: State) -> Router {
         .route("/dav", any(dav::handle))
         .route("/dav/", any(dav::handle))
         .route("/dav/{*path}", any(dav::handle))
+        .route("/feed/{file}", get(feeds::serve))
         .nest("/api", api::routes(state.clone()))
         .route("/", get(web::index))
         .route("/{*path}", get(web::asset))

@@ -320,6 +320,33 @@ await p.waitForSelector(".popover .card-guests");
 check("the card lists everyone and their answers", (await text(".popover .card-guests")).includes("3 people · 1 yes · 2 waiting") && (await text(".popover .card-guests")).includes("ada@example.com · organiser") && (await text(".popover .card-guests")).includes("Alan Turing"));
 await p.keyboard.press("Escape");
 
+// ---- a calendar feed: made, read without signing in, revoked
+await p.goto(`${BASE}/#/settings/feeds`);
+await p.waitForSelector(".settings-body .card-foot");
+await clickText(".btn", "Create feed");
+await p.waitForSelector("dialog[open]");
+await p.type("dialog[open] input[maxlength]", "Homepage");
+await shot("feed-new");
+await clickText("dialog[open] label.check", "All my calendars");
+check("a feed can hold chosen calendars", (await text("dialog[open] .feed-calendars")).includes("Calendar") && await p.$eval("dialog[open] .feed-calendars", (e) => !(e as HTMLElement).hidden));
+await clickText("dialog[open] .feed-calendars label.check", "Calendar");
+await clickText("dialog[open] .btn", "Create");
+await sleep(500);
+const feedUrl = await p.evaluate(() => (document.querySelector("dialog[open]")!.textContent!.match(/https?:\/\/[^\s]+?\.ics/) || [""])[0]);
+check("the feed's address is shown", /\/feed\/[A-Za-z0-9_-]{43}\.ics$/.test(feedUrl), feedUrl);
+await clickText("dialog[open] .btn", "Done");
+await sleep(400);
+const feedText = await (await fetch(feedUrl)).text();
+check("the feed is read by its address alone", feedText.startsWith("BEGIN:VCALENDAR") && feedText.includes("BEGIN:VEVENT") && feedText.includes("Ada Lovelace's birthday") && !feedText.includes("ATTENDEE"));
+await p.reload({ waitUntil: "load" });
+await p.waitForSelector(".settings-body .table");
+check("the feed is listed with what it shows, not its address", (await text(".settings-body .table")).includes("Calendar · birthdays") && !(await text(".settings-body")).includes("/feed/"), await text(".settings-body .table"));
+await shot("feeds");
+await clickText(".settings-body .table .btn", "Revoke");
+await clickText("dialog[open] .btn", "Revoke");
+await sleep(500);
+check("a revoked feed is gone", (await text(".settings-body")).includes("No feeds yet.") && (await fetch(feedUrl)).status === 404);
+
 // ---- notifications
 await p.goto(`${BASE}/#/settings/notifications`);
 await p.waitForSelector(".settings-body .card");

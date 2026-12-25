@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::contact;
 use crate::vcard;
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// Earlier versions of one card kept for the "History" list.
 const HISTORY_PER_CARD: i64 = 25;
@@ -265,6 +265,10 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             PRAGMA user_version = 7;
             COMMIT;",
         )?;
+    }
+    if version < 8 {
+        // Calendars at a private address (`feeds`).
+        conn.execute_batch(&format!("BEGIN;{}PRAGMA user_version = 8;COMMIT;", crate::feeds::SCHEMA))?;
     }
     refresh_list_extra(conn)?;
     Ok(())
@@ -1485,7 +1489,7 @@ mod tests {
         put_card(&conn, book, "a.vcf", &card("u1", "Ada"), "test").unwrap();
         // Put it back the way version 1 left it.
         conn.execute_batch(
-            "DROP TABLE dashboard_keys; DROP TABLE mail_settings; DROP TABLE sub_events; DROP TABLE subscriptions; DROP TABLE event_history; DROP TABLE event_trash; DROP TABLE event_tombstones; DROP TABLE events; DROP TABLE calendars;
+            "DROP TABLE feed_calendars; DROP TABLE feeds; DROP TABLE dashboard_keys; DROP TABLE mail_settings; DROP TABLE sub_events; DROP TABLE subscriptions; DROP TABLE event_history; DROP TABLE event_trash; DROP TABLE event_tombstones; DROP TABLE events; DROP TABLE calendars;
              ALTER TABLE users DROP COLUMN me_uid; ALTER TABLE cards DROP COLUMN extra; PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -1506,7 +1510,7 @@ mod tests {
         put_card(&conn, book, "b.vcf", &card("u2", "Bob"), "test").unwrap();
         let before = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
         let rev: i64 = conn.query_row("SELECT rev FROM addressbooks WHERE id = ?1", [book], |r| r.get(0)).unwrap();
-        conn.execute_batch("DROP TABLE dashboard_keys; ALTER TABLE cards DROP COLUMN extra; DELETE FROM meta; PRAGMA user_version = 5;").unwrap();
+        conn.execute_batch("DROP TABLE feed_calendars; DROP TABLE feeds; DROP TABLE dashboard_keys; ALTER TABLE cards DROP COLUMN extra; DELETE FROM meta; PRAGMA user_version = 5;").unwrap();
         migrate(&conn).unwrap();
         let after = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
         assert_eq!((after.vcard.as_str(), after.etag.as_str()), (text, before.etag.as_str()), "card text and ETag unchanged");
@@ -1530,13 +1534,29 @@ mod tests {
         let user = user_by_name(&conn, "ada").unwrap().unwrap();
         create_app_password(&conn, user.id, "phone", "hash").unwrap();
         let before = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
-        conn.execute_batch("DROP TABLE dashboard_keys; PRAGMA user_version = 6;").unwrap();
+        conn.execute_batch("DROP TABLE feed_calendars; DROP TABLE feeds; DROP TABLE dashboard_keys; PRAGMA user_version = 6;").unwrap();
         migrate(&conn).unwrap();
         let after = card_by_href(&conn, book, "a.vcf").unwrap().unwrap();
         assert_eq!((after.vcard, after.etag), (before.vcard, before.etag), "the card is untouched");
         assert_eq!(app_passwords(&conn, user.id).unwrap().len(), 1, "sync passwords are kept");
         let keys: i64 = conn.query_row("SELECT COUNT(*) FROM dashboard_keys", [], |r| r.get(0)).unwrap();
         assert_eq!(keys, 0);
+        migrate(&conn).unwrap();
+    }
+
+    #[test]
+    fn a_version_7_database_gains_feeds_without_touching_calendars() {
+        let (conn, _) = setup();
+        let user = user_by_name(&conn, "ada").unwrap().unwrap();
+        let calendar = crate::cal::calendars(&conn, user.id).unwrap().remove(0);
+        let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e\r\nDTSTART:20260314T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        crate::cal::put_event(&conn, calendar.id, "e.ics", text, "test").unwrap();
+        let before = crate::cal::calendars(&conn, user.id).unwrap().remove(0).rev;
+        conn.execute_batch("DROP TABLE feed_calendars; DROP TABLE feeds; PRAGMA user_version = 7;").unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(crate::cal::event_by_href(&conn, calendar.id, "e.ics").unwrap().unwrap().ical, text);
+        assert_eq!(crate::cal::calendars(&conn, user.id).unwrap().remove(0).rev, before, "phones see no change");
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM feeds", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         migrate(&conn).unwrap();
     }
 

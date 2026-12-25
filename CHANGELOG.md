@@ -8,6 +8,11 @@ All notable changes to Davit. The format follows
 
 ### Added
 
+- Calendar feeds: **Settings → Feeds** makes a private `.ics` address where
+  a program such as Homepage can read your calendars and birthdays. Each
+  feed has its own address, can be limited to some calendars or to "busy",
+  leaves out guests, reminders and attachments, and can be revoked
+  (docs/feeds.md).
 - Birthdays and anniversaries on the phone: **Settings → Notifications →
   Offer phones a Birthdays calendar** adds a read-only calendar for DAVx5
   and other sync apps, with a reminder on the day and, if wanted, some days

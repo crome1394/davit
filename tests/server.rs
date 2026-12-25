@@ -958,6 +958,116 @@ async fn birthdays_sync_as_a_read_only_calendar() {
 }
 
 #[tokio::test]
+async fn a_feed_shows_its_calendars_and_keeps_the_rest_back() {
+    let s = server();
+    let cookie = s.login().await;
+    let get = |path: String| s.send(Request::builder().uri(path).body(Body::empty()).unwrap());
+    let soon = (chrono::Utc::now() + chrono::Duration::days(3)).format("%Y%m%d").to_string();
+    let meeting = event("guest@example.org", "Dentist", &format!(
+        "DTSTART;TZID=Europe/Berlin:{soon}T100000\r\nRRULE:FREQ=WEEKLY\r\nLOCATION:Main St 1\r\nDESCRIPTION:Bring the card\r\nORGANIZER:mailto:boss@example.org\r\nATTENDEE;CN=Grace:mailto:grace@example.org\r\nATTACH:https://example.org/secret\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nDESCRIPTION:Alarmed\r\nEND:VALARM\r\n"));
+    // Alarms go after the event's own lines in a real event.
+    let meeting = meeting.replace("SUMMARY:Dentist\r\nX-PHONE", "X-PHONE").replace("LOCATION:", "SUMMARY:Dentist\r\nLOCATION:").replace("BEGIN:VEVENT", "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT");
+    let private = event("p", "Interview", &format!("DTSTART:{soon}T080000Z\r\nCLASS:PRIVATE\r\nLOCATION:Elsewhere\r\n"));
+    let off = event("c", "Called off", &format!("DTSTART:{soon}T080000Z\r\nSTATUS:CANCELLED\r\n"));
+    let old = event("o", "Long ago", "DTSTART:20150101T080000Z\r\nDTEND:20150101T090000Z\r\n");
+    for (name, text) in [("m", &meeting), ("p", &private), ("c", &off), ("o", &old)] {
+        let r = s.dav("PUT", &format!("{CAL}{name}.ics"), &[], text).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{name}: {}", r.body);
+    }
+    let work = s.api("POST", "/api/calendars", &cookie, json!({ "name": "Work" })).await.json()["id"].as_i64().unwrap();
+    let r = s.dav("PUT", &format!("{BOOK}g.vcf"), &[], "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:g\r\nFN:Grace Hopper\r\nBDAY:1906-12-09\r\nEND:VCARD\r\n").await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let make = |body: Value| s.api("POST", "/api/feeds", &cookie, body);
+
+    let r = make(json!({ "label": "Homepage", "calendars": null, "birthdays": true })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let path = r.json()["path"].as_str().unwrap().to_string();
+    let feed = get(path.clone()).await;
+    assert_eq!((feed.status, feed.headers[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, "text/calendar; charset=utf-8"));
+    let body = &feed.body;
+    for there in ["SUMMARY:Dentist", "LOCATION:Main St 1", "RRULE:FREQ=WEEKLY", "BEGIN:VTIMEZONE", "SUMMARY:Busy", "SUMMARY:Grace Hopper's birthday (1906)", "X-WR-CALNAME:Homepage"] {
+        assert!(body.contains(there), "{there} is missing: {body}");
+    }
+    for held in ["ATTENDEE", "ORGANIZER", "boss@", "grace@", "VALARM", "ATTACH", "X-PHONE-ONLY", "Interview", "Elsewhere", "Called off", "Long ago"] {
+        assert!(!body.contains(held), "{held} got out: {body}");
+    }
+    assert!(davit::ical::parse(body).is_ok(), "{body}");
+    // The stored event is as it was sent.
+    assert_eq!(s.dav("GET", &format!("{CAL}m.ics"), &[], "").await.body, meeting);
+
+    // Asked again with its tag, nothing is sent twice.
+    let again = s.send(Request::builder().uri(&path).header(header::IF_NONE_MATCH, feed.etag()).body(Body::empty()).unwrap()).await;
+    assert_eq!((again.status, again.body.as_str()), (StatusCode::NOT_MODIFIED, ""));
+
+    // Busy only: when, and nothing else; not even an address in the UID.
+    let busy = get(make(json!({ "label": "Team", "calendars": null, "birthdays": true, "busyOnly": true })).await.json()["path"].as_str().unwrap().into()).await.body;
+    assert_eq!(busy.matches("SUMMARY:Busy").count(), 2, "{busy}");
+    for held in ["Dentist", "Main St", "Bring", "guest@", "Grace", "Interview"] {
+        assert!(!busy.contains(held), "{held} got out: {busy}");
+    }
+
+    // One calendar only: the empty one.
+    let one = get(make(json!({ "label": "Work", "calendars": [work] })).await.json()["path"].as_str().unwrap().into()).await;
+    assert!(one.status == StatusCode::OK && !one.body.contains("VEVENT"), "{}", one.body);
+    // Choosing none, or a calendar that is not one's own, is refused.
+    assert_eq!(make(json!({ "label": "None", "calendars": [] })).await.status, StatusCode::BAD_REQUEST);
+    let bobs = {
+        let conn = s.state.db.lock();
+        let bob = db::user_by_name(&conn, "bob").unwrap().unwrap();
+        davit::cal::calendars(&conn, bob.id).unwrap()[0].id
+    };
+    assert_eq!(make(json!({ "label": "Bob's", "calendars": [bobs] })).await.status, StatusCode::NOT_FOUND);
+
+    // The key opens the feed only, and only until it is revoked.
+    let key = path.trim_start_matches("/feed/").trim_end_matches(".ics").to_string();
+    assert_eq!(s.with_key("/api/dashboard", &key).await.status, StatusCode::UNAUTHORIZED);
+    let basic = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("ada:{key}")));
+    let r = s.send(Request::builder().method("PROPFIND").uri(CAL).header(header::AUTHORIZATION, basic).body(Body::empty()).unwrap()).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "a feed's key is not a sync password");
+    let listed = s.api("GET", "/api/feeds", &cookie, Value::Null).await.json();
+    assert_eq!(listed["feeds"].as_array().unwrap().len(), 3, "refused feeds leave nothing behind: {listed}");
+    assert!(listed["feeds"][0]["lastUsed"].is_i64() && !listed.to_string().contains(&key), "{listed}");
+    assert_eq!(s.api("GET", "/api/feeds", "", Value::Null).await.status, StatusCode::UNAUTHORIZED);
+    let id = listed["feeds"][0]["id"].as_i64().unwrap();
+    assert_eq!(s.api("DELETE", &format!("/api/feeds/{id}"), &cookie, Value::Null).await.status, StatusCode::OK);
+    assert_eq!(get(path).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_cancelled_or_declined_occurrence_is_not_shown_as_planned() {
+    let s = server();
+    let cookie = s.login().await;
+    let day = |n: i64| (chrono::Utc::now() + chrono::Duration::days(n)).format("%Y%m%d").to_string();
+    let series = event("s", "Class", &format!("DTSTART:{}T100000Z\r\nRRULE:FREQ=DAILY\r\n", day(1)));
+    let one = format!("BEGIN:VEVENT\r\nUID:s\r\nDTSTAMP:20260101T000000Z\r\nRECURRENCE-ID:{0}T100000Z\r\nDTSTART:{0}T100000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR", day(2));
+    let r = s.dav("PUT", &format!("{CAL}s.ics"), &[], &series.replace("END:VCALENDAR", &one)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    // This account's own address, through the contact marked as its owner.
+    let me = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:me\r\nFN:Ada\r\nEMAIL:ada@example.com\r\nEND:VCARD\r\n";
+    assert_eq!(s.dav("PUT", &format!("{BOOK}me.vcf"), &[], me).await.status, StatusCode::CREATED);
+    {
+        let conn = s.state.db.lock();
+        conn.execute("UPDATE users SET me_uid = 'me' WHERE username = 'ada'", []).unwrap();
+    }
+    let party = event("d", "Party", &format!("DTSTART:{}T200000Z\r\nORGANIZER:mailto:bob@example.com\r\nATTENDEE;PARTSTAT=DECLINED:mailto:ada@example.com\r\n", day(3)));
+    assert_eq!(s.dav("PUT", &format!("{CAL}d.ics"), &[], &party).await.status, StatusCode::CREATED);
+    let made = s.api("POST", "/api/feeds", &cookie, json!({ "label": "x", "calendars": null })).await.json();
+    let body = s.send(Request::builder().uri(made["path"].as_str().unwrap()).body(Body::empty()).unwrap()).await.body;
+    assert!(body.contains("STATUS:CANCELLED") && body.contains(&format!("RECURRENCE-ID:{}T100000Z", day(2))), "{body}");
+    assert!(!body.contains("Party"), "{body}");
+}
+
+#[tokio::test]
+async fn wrong_feed_addresses_lock_out_the_guesser() {
+    let s = server();
+    let try_one = || s.send(Request::builder().uri("/feed/wrong.ics").body(Body::empty()).unwrap());
+    for _ in 0..6 {
+        assert_eq!(try_one().await.status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(try_one().await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn subscribed_calendars() {
     let s = server();
     let cookie = s.login().await;

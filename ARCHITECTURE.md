@@ -13,6 +13,7 @@ things on one port:
 | `/dav/…`, `/.well-known/carddav` | CardDAV for sync clients | HTTP Basic with a sync password |
 | `/api/…` | JSON API for the web UI | Session cookie |
 | `/api/dashboard…` | Read-only totals and lists for dashboards (`dash.rs`) | A dashboard key (`X-Api-Key`), or the session cookie |
+| `/feed/<key>.ics` | A calendar feed (`feeds.rs`) | The key in the address |
 | everything else | The web UI's static files, embedded in the binary | none (the files hold no data) |
 
 TLS is not Davit's job: it expects a reverse proxy in front.
@@ -42,6 +43,7 @@ browser ────────┘                           └────►
 | `src/imap.rs` | The little IMAP the inbox check needs, over TLS |
 | `src/subs.rs` | Calendars subscribed to by address: fetching on a schedule, one row per event, read-only listing and copying |
 | `src/caldav.rs` | CalDAV: the calendar half of `/dav/`, behind the sign-in and limits of `dav.rs` |
+| `src/feeds.rs` | Calendar feeds: made, listed and revoked by their account; the `.ics` text, built from a list of properties allowed out |
 | `src/bdays.rs` | Birthdays and anniversaries from the contacts: their dates, and the read-only calendar of them that `caldav.rs` offers phones, worked out on each request |
 | `src/labels.rs` | Labels across `CATEGORIES` and group cards |
 | `src/db.rs` | Schema, migrations, every SQL statement |
@@ -100,6 +102,7 @@ SQLite, one file, WAL mode, `synchronous=FULL`. Schema version in
 | `sessions` | SHA-256 of each browser session token, expiry, last address |
 | `app_passwords` | SHA-256 of each sync password, label, last use |
 | `dashboard_keys` | SHA-256 of each dashboard key, label, the zone its days are counted in, last use. Its own table, so a dashboard key is never taken for a sync password |
+| `feeds`, `feed_calendars` | SHA-256 of each feed's key, what it shows, last use; the calendars of a feed that does not include every one |
 | `addressbooks` | Per user; `rev` counts every change (the sync revision) |
 | `cards` | The vCard text, its `href`, `uid`, `etag`, the `rev` it last changed at, and columns derived from the text for the list and search |
 | `tombstones` | `href` and `rev` of deleted cards, for incremental sync |

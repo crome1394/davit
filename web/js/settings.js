@@ -12,7 +12,7 @@ import { notifyPrefs, notifyState, askPermission, show, chime } from './notify.j
 export const GROUPS = [
   ['General', [['account', 'Account', 'user'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'shield'], ['sync', 'Phone sync', 'sync'], ['dashboards', 'Dashboards', 'key']]],
   ['Contacts', [['contacts', 'Contacts', 'users'], ['books', 'Address books', 'book']]],
-  ['Calendar', [['calendar', 'Calendar', 'calendar'], ['notifications', 'Notifications', 'bell'], ['invitations', 'Invitations', 'mail'], ['subscriptions', 'Subscriptions', 'link']]],
+  ['Calendar', [['calendar', 'Calendar', 'calendar'], ['notifications', 'Notifications', 'bell'], ['invitations', 'Invitations', 'mail'], ['subscriptions', 'Subscriptions', 'link'], ['feeds', 'Feeds', 'upload']]],
   ['Administration', [['people', 'Accounts', 'users'], ['backups', 'Backups', 'archive'], ['server', 'Server', 'tool']], true],
 ];
 // The tabs that belong to one app; the rest are shared.
@@ -219,7 +219,7 @@ const ACTIONS = {
   login: 'Signed in', 'login-denied': 'Sign-in refused', logout: 'Signed out', 'sync-denied': 'Sync sign-in refused',
   'password-changed': 'Password changed', 'two-step-enabled': 'Two-step sign-in turned on', 'two-step-disabled': 'Two-step sign-in turned off',
   'recovery-code-used': 'Recovery code used', 'sync-password-created': 'Sync password created', 'sync-password-revoked': 'Sync password revoked',
-  'session-ended': 'Browser signed out', 'dashboard-key-created': 'Dashboard key created', 'dashboard-key-revoked': 'Dashboard key revoked', import: 'Import', export: 'Export', 'backup-created': 'Backup created', 'backup-restored': 'Backup restored',
+  'session-ended': 'Browser signed out', 'dashboard-key-created': 'Dashboard key created', 'dashboard-key-revoked': 'Dashboard key revoked', 'feed-created': 'Calendar feed created', 'feed-revoked': 'Calendar feed revoked', import: 'Import', export: 'Export', 'backup-created': 'Backup created', 'backup-restored': 'Backup restored',
   'backup-downloaded': 'Backup downloaded', 'backup-deleted': 'Backup deleted', 'book-deleted': 'Address book deleted', 'trash-emptied': 'Trash emptied',
 };
 
@@ -631,6 +631,62 @@ async function subscriptions(redraw) {
     h('div', { class: 'card-foot' }, button('Subscribe by address', () => subscribeDialog(redraw), { kind: 'primary', icon: 'plus' })))];
 }
 
+// Calendars at a private address, for programs that take nothing but an
+// address (docs/feeds.md).
+function createFeed(calendars, redraw) {
+  const name = h('input', { class: 'input', placeholder: 'For example "Homepage"', maxLength: 80 });
+  const every = h('input', { type: 'checkbox', checked: true });
+  const picks = calendars.map((c) => ({ id: c.id, name: c.name, box: h('input', { type: 'checkbox' }) }));
+  const some = h('div', { class: 'feed-calendars', hidden: true }, picks.map((x) => h('label', { class: 'check' }, x.box, h('span', {}, x.name))));
+  const birthdays = h('input', { type: 'checkbox', checked: true });
+  const birthdayRow = h('label', { class: 'check' }, birthdays, h('span', {}, 'Birthdays and anniversaries from my contacts'));
+  const detail = h('select', { class: 'input' }, h('option', { value: 'full' }, 'Title, place and description'), h('option', { value: 'busy' }, 'Only that I am busy'));
+  every.onchange = () => { some.hidden = every.checked; };
+  detail.onchange = () => { birthdayRow.hidden = detail.value === 'busy'; };
+  dialog({
+    title: 'New calendar feed',
+    body: [
+      field('Which program is it for?', name, 'One feed per program, so you can revoke each on its own.'),
+      h('label', { class: 'check' }, every, h('span', {}, 'All my calendars, later ones too')), some, birthdayRow,
+      field('What it shows', detail, 'Guests, reminders and attachments are never included. An event marked private shows as busy.'),
+    ],
+    actions: [{ label: 'Cancel' }, {
+      label: 'Create', kind: 'primary',
+      run: async () => {
+        const res = await post('/feeds', { label: name.value, calendars: every.checked ? null : picks.filter((x) => x.box.checked).map((x) => x.id), birthdays: birthdays.checked, busyOnly: detail.value === 'busy' });
+        dialog({
+          title: 'Your new calendar feed',
+          body: [
+            h('p', {}, 'Give the program this address. It is shown only this once.'),
+            copyRow('Address', `${location.origin}${res.path}`),
+            h('p', { class: 'hint' }, 'The address works like a password: anyone who has it, and can reach Davit, can read the feed. It changes nothing and opens nothing else, and you can revoke it at any time.'),
+          ],
+          actions: [{ label: 'Done', kind: 'primary' }],
+          onclose: redraw,
+        });
+      },
+    }],
+  });
+  name.focus();
+}
+
+async function feeds(redraw) {
+  const [data, { calendars }] = await Promise.all([get('/feeds'), get('/calendars')]);
+  const names = new Map(calendars.map((c) => [c.id, c.name]));
+  const holds = (f) => [f.everyCalendar ? 'All calendars' : f.calendars.map((id) => names.get(id)).filter(Boolean).join(', '), f.birthdays ? 'birthdays' : '', f.busyOnly ? 'busy only' : ''].filter(Boolean).join(' · ') || 'Nothing: its calendars were deleted';
+  return [card('Calendar feeds',
+    h('p', { class: 'hint' }, 'A feed is a private address where a program can read your calendars, such as the calendar on a Homepage dashboard. It is read-only. Phones do not need one: they sync.'),
+    table(['Feed', 'Shows', 'Created', 'Last read', 'From', ''], data.feeds.map((f) => [
+      f.label, holds(f), when(f.created, { time: false }), f.lastUsed ? when(f.lastUsed) : 'Never',
+      f.lastIp ? h('span', { title: f.lastAgent }, f.lastIp) : '',
+      button('Revoke', async () => {
+        if (!await confirmDialog('Revoke calendar feed', `"${f.label}" can no longer read your calendars. Its address stops working for good.`, 'Revoke', { danger: true })) return;
+        try { await del(`/feeds/${f.id}`); redraw(); } catch (e) { showError(e); }
+      }, { kind: 'text danger' }),
+    ]), 'No feeds yet.'),
+    h('div', { class: 'card-foot' }, button('Create feed', () => createFeed(calendars, redraw), { kind: 'primary', icon: 'plus' })))];
+}
+
 // Mail providers' settings, so most people only type their address and
 // an app password. Any other provider: "Other", and its own settings.
 const PROVIDERS = [
@@ -778,5 +834,5 @@ async function notifications(redraw) {
   ];
 }
 
-const PAGES = { account, appearance, security, sync, dashboards, contacts, books, calendar, notifications, invitations, subscriptions, people, backups, server };
+const PAGES = { account, appearance, security, sync, dashboards, contacts, books, calendar, notifications, invitations, subscriptions, feeds, people, backups, server };
 

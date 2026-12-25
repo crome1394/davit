@@ -24,6 +24,7 @@ do.
 | Sessions | Random token in an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; listed and revocable under Security |
 | Sync passwords | Random, per device, shown once, stored hashed. Work for sync only, never for the web UI |
 | Dashboard keys | Random, per dashboard, shown once, stored hashed. Read only the dashboard addresses of their own account: never sync, sign in or change anything |
+| Calendar feeds | The address holds a random key, per feed, shown once, stored hashed, never logged by Davit. It reads that one feed and nothing else. Your reverse proxy may log addresses: see [feeds.md](feeds.md#keeping-the-address-private) |
 | Wrong guesses | Five free, then a lockout that doubles up to an hour, per client address (so knowing your user name is not enough to lock you out); website and sync are counted separately |
 | Lost authenticator | A recovery code, or on the server: `davit user reset-2fa <name>` |
 

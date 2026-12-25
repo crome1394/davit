@@ -33,6 +33,7 @@ CalDAV, and have a web interface for everything else.
 | **Undo** | Trash for 30 days for contacts and events (also for deletions made on a phone), history of every change |
 | **Move** | Import vCard 2.1/3.0/4.0 (Google, Apple, phones); export one, some or all; QR code |
 | **Dashboards** | A read-only API with its own keys for Homepage and the like: totals, today's events, birthdays, sync and backup health |
+| **Feeds** | A private, revocable `.ics` address for programs that only take an address: chosen calendars, with details or only "busy" |
 | **Security** | Argon2id, two-step sign-in, per-device sync passwords, guess limit, activity log |
 | **Backups** | Automatic, optionally encrypted (age), plain vCards and `.ics` files inside; restore from the browser |
 | **Small** | One binary with the UI built in; about 6 MB of RAM when idle |
@@ -79,6 +80,7 @@ see [docs/deploy.md](docs/deploy.md).
 | [docs/usage.md](docs/usage.md) | The web interface: the list, filters, columns, editing, labels, merging, import/export, shortcuts |
 | [docs/security.md](docs/security.md) | What protects your contacts, and what you should set up |
 | [docs/backup.md](docs/backup.md) | Backups, encryption, restoring contacts or the whole database |
+| [docs/feeds.md](docs/feeds.md) | Calendar feeds: a private address for Homepage's calendar and the like |
 | [docs/dashboard.md](docs/dashboard.md) | The read-only dashboard API and its keys, with a Homepage example |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it works inside |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |

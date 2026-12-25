@@ -202,6 +202,7 @@ pub fn routes(state: State) -> Router<State> {
         .merge(crate::calapi::routes())
         .merge(crate::dash::routes())
         .merge(crate::subs::routes())
+        .merge(crate::feeds::routes())
         .merge(crate::mail::routes())
         .fallback(|| async { missing() })
         .layer(middleware::from_fn(csrf))
