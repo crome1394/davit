@@ -61,6 +61,8 @@ All notable changes to Davit. The format follows
 
 ### Fixed
 
+- The sidebar listed no calendars of yours when Davit was opened or reloaded
+  on some pages, such as **Settings → Notifications**.
 - The calendar browser test of dragging an event failed when run in the
   afternoon: the week view opens scrolled to the current time, which hid
   the morning event under the header. The test now brings the event into

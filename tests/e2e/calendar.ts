@@ -320,6 +320,22 @@ await p.waitForSelector(".popover .card-guests");
 check("the card lists everyone and their answers", (await text(".popover .card-guests")).includes("3 people · 1 yes · 2 waiting") && (await text(".popover .card-guests")).includes("ada@example.com · organiser") && (await text(".popover .card-guests")).includes("Alan Turing"));
 await p.keyboard.press("Escape");
 
+// ---- the sidebar lists the calendars whatever page Davit is opened on
+for (const page of ["settings/notifications", "settings/feeds", "calendar/new"]) {
+  await p.goto(`${BASE}/#/${page}`);
+  await p.reload({ waitUntil: "load" });
+  await sleep(1000);
+  const listed = await p.evaluate(() => [...document.querySelectorAll(".cal-item .nav-label")].map((e) => e.textContent));
+  check(`the sidebar lists the calendars once each on ${page}`, ["Calendar", "Family", "Birthdays"].every((n) => listed.filter((x) => x === n).length === 1), JSON.stringify(listed));
+}
+// Leaving for the contacts while they load does not bring them along.
+await p.goto(`${BASE}/#/settings/notifications`);
+await p.reload({ waitUntil: "domcontentloaded" });
+await p.waitForSelector(".cal-item");
+await p.evaluate(() => { location.hash = "#/"; });
+await sleep(1000);
+check("the contacts' sidebar has no calendars in it", (await p.$$(".cal-item")).length === 0);
+
 // ---- a calendar feed: made, read without signing in, revoked
 await p.goto(`${BASE}/#/settings/feeds`);
 await p.waitForSelector(".settings-body .card-foot");

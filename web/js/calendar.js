@@ -110,6 +110,14 @@ export async function loadCalendars() {
   return cal.calendars;
 }
 
+// The first load, which the page and the sidebar may both be waiting for.
+let firstLoad = null;
+async function ensureCalendars() {
+  if (cal.calendars.length) return;
+  firstLoad ??= loadCalendars().finally(() => { firstLoad = null; });
+  await firstLoad;
+}
+
 // The days a view shows: [first, day after last).
 function range(view = cal.view, date = cal.date) {
   if (view === 'month') {
@@ -180,7 +188,7 @@ export async function showCalendar(main, route) {
   main.className = `main calendar-view v-${cal.view}`;
   document.title = 'Calendar · Davit';
   try {
-    if (!cal.calendars.length) await loadCalendars();
+    await ensureCalendars();
     await loadItems();
   } catch (e) { showError(e); }
   render();
@@ -955,7 +963,11 @@ export function renderCalendarSide(side) {
   add(side, h('button', { class: 'create', type: 'button', onclick: () => go('#/calendar/new') }, icon('plus'), 'Create'));
   miniMonth = new Date(cal.date.getFullYear(), cal.date.getMonth(), 1);
   add(side, mini());
-  add(side, h('div', { class: 'nav-head' }, 'My calendars', iconButton('plus', 'New calendar', () => calendarSettings(null))));
+  const head = h('div', { class: 'nav-head' }, 'My calendars', iconButton('plus', 'New calendar', () => calendarSettings(null)));
+  add(side, head);
+  // Opened on a page that does not load them, such as Settings. The sidebar
+  // may show something else by the time they are here.
+  if (!cal.calendars.length) ensureCalendars().then(() => { if (cal.calendars.length && side.contains(head)) renderCalendarSide(side); }, showError);
   for (const c of cal.calendars) {
     const box = h('input', { type: 'checkbox', checked: !cal.hidden.has(c.id), 'aria-label': `Show ${c.name}` });
     box.style.accentColor = colorOf(c);
