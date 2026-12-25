@@ -8,7 +8,7 @@ license = "MIT"
 description = "A self-hosted contacts server: CardDAV sync plus a web UI, in one small binary"
 
 [dependencies]
-age = "0.12.1"
+age = "0.13.0"
 anyhow = "1.0.104"
 argon2 = { version = "0.6.0", features = ["getrandom", "alloc"] }
 axum = "0.8"

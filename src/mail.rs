@@ -126,6 +126,11 @@ fn readers(conn: &Connection) -> Result<Vec<Settings>> {
 
 /// The key the mail passwords are sealed with: an age identity in
 /// `<data>/mail.key`, made on first use, readable by the service only.
+///
+/// `age` now steers new keys to its post-quantum kind. This one only guards
+/// against someone with a copy of the database but not of `mail.key`, and
+/// keeping the kind keeps every password already sealed readable.
+#[allow(deprecated)]
 fn key(data: &Path) -> Result<age::x25519::Identity> {
     let path = data.join("mail.key");
     if let Ok(text) = fs::read_to_string(&path) {
