@@ -82,6 +82,11 @@ All notable changes to Davit. The format follows
 
 ### Security
 
+- Libraries updated for 17 published advisories: mail sending (lettre),
+  JSON, web addresses and backup encryption (age 0.13). Existing backups
+  and saved mail passwords still open. Three notices remain, all about
+  libraries that are no longer maintained rather than known flaws; the
+  Server tab says why each one stays.
 - Connections are limited: at most 256 open at once, 150 seconds to send a
   request's headers (which also closes idle connections), and 5 minutes
   for a whole request. Before, a client could hold any number open for

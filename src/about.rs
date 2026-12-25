@@ -17,11 +17,12 @@ const AUDIT: &str = include_str!(concat!(env!("OUT_DIR"), "/audit.json"));
 /// Why a listed advisory does or does not matter for Davit. An advisory
 /// without a note here has not been looked at yet and should be.
 const NOTES: &[(&str, &str)] = &[
-    (
-        "RUSTSEC-2026-0387",
-        "Not reachable. It is in elliptic-curve code that the backup encryption library (age) uses for public-key recipients; Davit encrypts backups with a passphrase only, which does not use it.",
-    ),
     ("RUSTSEC-2026-0374", "Not reachable. Used by the backup encryption library only while Davit is being built, to read its own message files."),
+    (
+        "RUSTSEC-2026-0543",
+        "No known flaw: the date library is no longer maintained. The repeating-event library (rrule) needs it too, so replacing it waits for that one.",
+    ),
+    ("RUSTSEC-2026-0555", "No known flaw: the time zone half of the date library above, and replaced along with it."),
 ];
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -208,7 +209,7 @@ mod tests {
         assert_eq!(advisories_from("null")["checked"], Value::Null);
         assert_eq!(advisories_from("not json")["list"], json!([]));
         let report = r#"{"database":{"last-updated":"2026-01-02T03:04:05Z"},
-            "vulnerabilities":{"list":[{"advisory":{"id":"RUSTSEC-2026-0387","title":"T","url":"https://example.com/a"},
+            "vulnerabilities":{"list":[{"advisory":{"id":"RUSTSEC-2026-0374","title":"T","url":"https://example.com/a"},
               "package":{"name":"lib-a","version":"1.0.0"},"versions":{"patched":[">=1.0.1"]}}]},
             "warnings":{"unmaintained":[{"kind":"unmaintained","advisory":{"id":"RUSTSEC-0000-0000","title":"U"},"package":{"name":"lib-b","version":"2.0.0"}}]}}"#;
         let a = advisories_from(report);
